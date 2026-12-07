@@ -34,7 +34,10 @@ header{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid v
 .chips::-webkit-scrollbar{display:none}
 .chips button{flex:0 0 auto;padding:6px 12px;border-radius:20px;background:#f1f3f6;font-size:13px}
 .chips button.on{background:var(--pri);color:#fff}
-.meta{font-size:12px;color:var(--sub);padding:6px 12px}
+.meta{font-size:12px;color:var(--sub);padding:6px 12px;display:flex;align-items:center;gap:8px}
+.meta #metaTxt{flex:1;min-width:0}
+.meta .ssync{flex:none;font-size:15px;font-weight:600;padding:8px 12px;border-radius:8px;white-space:nowrap}
+.syncnote{font-size:14px;padding:8px 12px;background:#fff7e0;color:#7a5600;border-bottom:1px solid #f0dca0}
 .list{padding:0 10px 110px}
 .item{background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
 .item.inq{outline:2px solid #86efac}
@@ -133,7 +136,8 @@ body.typing .cart{display:none!important}
     </div>
     <div class="chips" id="chips"></div>
   </header>
-  <div class="meta" id="meta">讀取中…</div>
+  <div class="meta" id="meta"><span id="metaTxt">讀取中…</span><button class="ssync" id="ssync" onclick="stockSync()">🔄 同步庫存</button></div>
+  <div class="syncnote hide" id="syncNote"></div>
   <div class="list" id="list"></div>
   <div class="cart hide" id="cart" onclick="openOrder()">
     <div class="t" id="cartT"></div>
@@ -330,6 +334,43 @@ function touch(o) { o.upd = Date.now(); o.dirty = true; saveOrders(); clearTimeo
 
 /* ---------------- 上傳／下載 ---------------- */
 let SYNCING = false;
+
+/* 同步庫存（2026-12-07）：叫公司主機從凌越同步一次，AIERP 跟手機一起更新（約 3 分鐘）。
+ * 手機 → 雲端記請求 → 主機 30 秒內接手 → 跑完推新品項上雲端 → 這裡看到完成就重抓品項。
+ * 主機沒開的話雲端看得出來（主機 3 分鐘沒來報到），直接告訴業務。 */
+let STOCKSYNC = false;
+function syncNote(t) { const n = document.getElementById('syncNote'); n.textContent = t || ''; n.classList.toggle('hide', !t); }
+async function stockSync() {
+  if (STOCKSYNC) return;
+  if (!ONLINE) { toast('沒有網路，不能同步'); return; }
+  const btn = document.getElementById('ssync');
+  STOCKSYNC = true; btn.disabled = true; btn.textContent = '⏳ 同步中';
+  const end = (msg) => { STOCKSYNC = false; btn.disabled = false; btn.textContent = '🔄 同步庫存'; syncNote(msg || ''); if (msg) setTimeout(() => syncNote(''), 15000); };
+  try {
+    let st = (await call('syncReq', { by: WHO.name })).data;
+    const id = st.req && st.req.id;
+    if (!st.hostOnline) { end('公司主機沒開（或 AIERP 沒開），現在同步不了，先用上面時間的庫存'); return; }
+    syncNote('已通知公司主機，等它開始同步…');
+    const t0 = Date.now();
+    while (Date.now() - t0 < 20 * 60e3) {
+      await new Promise(r => setTimeout(r, 10000));
+      try { st = (await call('syncStat')).data; } catch (e) { if (e.net) continue; throw e; }
+      const h = st.host || {};
+      if (h.id !== id) {
+        if (!st.hostOnline) { end('公司主機沒回應，同步不了，請稍後再試'); return; }
+        continue;
+      }
+      if (h.state === 'running') { syncNote(`主機正在從凌越同步（${h.by || ''}按的），大約 3 分鐘…`); continue; }
+      if (h.state === 'done') {
+        syncNote('同步好了，下載最新庫存中…');
+        await refreshData(true);
+        end(''); toast(/剛同步過/.test(h.msg) ? '庫存已經是最新的' : '庫存已更新到最新'); return;
+      }
+      if (h.state === 'fail') { end('同步失敗：' + (h.msg || '') + '（請找公司處理）'); return; }
+    }
+    end('等太久了，主機還沒同步完，請稍後再按一次');
+  } catch (e) { end(e.net ? '網路斷了，同步結果等一下再按看看' : '同步失敗：' + e.message); }
+}
 async function syncNow(manual) {
   if (SYNCING) return;
   const pend = ORDERS.filter(o => o.dirty);
@@ -471,7 +512,7 @@ function render() {
   render.later = false;
   drawChips();
   const arr = matches();
-  document.getElementById('meta').textContent = `${arr.length} 項｜庫存同步 ${String(SNAP.sync || SNAP.at).slice(5, 16)}｜銷售到 ${ymd(SNAP.lastSale).slice(5)}`;
+  document.getElementById('metaTxt').textContent = `${arr.length} 項｜庫存同步 ${String(SNAP.sync || SNAP.at).slice(5, 16)}｜銷售到 ${ymd(SNAP.lastSale).slice(5)}`;
   const show = arr.slice(0, LIMIT);
   document.getElementById('list').innerHTML = show.length ? show.map(card).join('') +
     (arr.length > LIMIT ? `<button class="more" onclick="LIMIT+=100;render()">再顯示 ${Math.min(100, arr.length - LIMIT)} 項（共 ${arr.length}）</button>` : '')
@@ -925,7 +966,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 c6452f0723）
+// 離線快取：沒訊號也能打開這一頁（網站版 f829c4e60d）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
