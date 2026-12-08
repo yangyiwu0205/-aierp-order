@@ -97,6 +97,16 @@ body.typing .cart{display:none!important}
 .ctot{text-align:right;font-size:18px;font-weight:700;margin-top:12px}
 .nocost .cst{display:none!important}
 /* 調庫位模式 */
+.pkl{font-size:14px;color:var(--sub);margin:10px 0 4px;font-weight:700}
+.pkg{display:flex;flex-wrap:wrap;gap:6px}
+.pkg button{min-width:56px;padding:13px 10px;font-size:19px;font-weight:700}
+.pkg button.on{background:var(--pri);color:#fff}
+.pksel{font-size:21px;margin:12px 0 6px;color:var(--pri)}
+.lscan{width:100%;margin-top:6px;padding:13px;font-size:17px;background:#1d4ed8;color:#fff}
+.fitem{display:flex;align-items:center;gap:8px;padding:10px 6px;border-bottom:1px solid var(--line);cursor:pointer}
+.fitem.on{background:#ecfdf5}
+.fchk{font-size:26px;line-height:1}
+.item.selon{outline:3px solid var(--pri);background:#ecfdf5}
 .lphoto{display:block;text-align:center;background:#e0e7ff;color:#3730a3;border-radius:10px;padding:14px;font-size:17px;font-weight:700;margin-top:10px}
 .lthumb{float:right;width:56px;height:56px;object-fit:cover;border-radius:8px;margin-left:8px}
 .lrow::after{content:"";display:block;clear:both}
@@ -467,7 +477,9 @@ function setDay(d) { DAY = d || today(); document.getElementById('day').value = 
 function drawChips() {
   const cs = LOCM ? [['all', '全部'], ['stock', '有庫存'], ['noloc', '沒有庫位'], ['moved', '剛調過'], ['stopped', '停售還佔位']]
     : [['recent', '最近有賣'], ['cust', '這客戶叫過'], ['order', '這張單'], ['stock', '有庫存'], ['all', '全部']];
-  document.getElementById('chips').innerHTML = (LOCM ? '<button style="background:#fef3c7;color:#92400e;font-weight:700" onclick="BATCH=null;openBatch()">🧺 一格放多個</button>' : '')
+  document.getElementById('chips').innerHTML = (LOCM ? '<button style="background:#dbeafe;color:#1e40af;font-weight:700" onclick="openFind()">📍 照庫位找</button>'
+      + `<button style="background:${SELM ? '#0f766e;color:#fff' : '#dcfce7;color:#166534'};font-weight:700" onclick="toggleSel()">${SELM ? '☑ 多選中' : '☑ 多選'}</button>`
+      + '<button style="background:#fef3c7;color:#92400e;font-weight:700" onclick="BATCH=null;openBatch()">🧺 一格放多個</button>' : '')
     + cs.filter(c => (c[0] !== 'cust' && c[0] !== 'order') || CUST)
     .map(c => `<button class="${MODE === c[0] ? 'on' : ''}" onclick="MODE='${c[0]}';LIMIT=60;render()">${c[1]}</button>`).join('');
 }
@@ -519,6 +531,11 @@ if (window.visualViewport) {
 function matches() {
   const q = document.getElementById('q').value.trim().toLowerCase();
   let arr = SNAP.items;
+  const multi = LOCM && q ? q.split(/\s+/) : [];
+  if (multi.length > 1 && multi.every(w => BYSKU[w.toUpperCase()] || BYSKU[w] || BYBC[w.toUpperCase()])) {
+    const ks = {}; multi.forEach(w => { (BYBC[w.toUpperCase()] || [BYSKU[w.toUpperCase()] || BYSKU[w]]).forEach(it => { if (it) ks[it.k] = 1; }); });
+    return arr.filter(it => ks[it.k]);
+  }
   if (q) { const ws = q.split(/\s+/); arr = arr.filter(it => { const h = (it.n + ' ' + it.k + ' ' + it.b + ' ' + it.sp + ' ' + (LOCM ? curLoc(it.k) : it.l)).toLowerCase(); return ws.every(w => h.includes(w)); }); }
   if (MODE === 'cust') arr = arr.filter(it => HIST[it.k]).sort((a, b) => HIST[b.k][0].localeCompare(HIST[a.k][0]) || HIST[b.k][3] - HIST[a.k][3]);
   else if (MODE === 'order') { const o = curOrder(); const ks = o ? o.items.map(x => x.code) : []; arr = ks.map(k => BYSKU[k]).filter(Boolean).filter(it => arr.includes(it)); }
@@ -679,7 +696,7 @@ async function decodeCanvas(cv) {
 /* Google 的頁面外層不給相機權限（iframe 的 allow 沒有 camera），即時掃描開不了，
  * 所以在 Google 頁面裡按 📷 直接叫出手機相機拍照，拍完自動辨識。單獨網站版才用即時掃描。 */
 function scanSheet(live, msg) {
-  openSheet(`<h2><span>${BATCH ? '掃這一格的東西（' + esc(BATCH.slot) + '）' : '掃條碼'}</span><button class="ghost" onclick="closeScan()">關閉</button></h2>
+  openSheet(`<h2><span>${SCANCB ? '掃庫位條碼' : BATCH ? '掃這一格的東西（' + esc(BATCH.slot) + '）' : '掃條碼'}</span><button class="ghost" onclick="closeScan()">關閉</button></h2>
     ${live ? '<div class="aim" id="aimBox"><video id="vid" playsinline muted></video></div>' : ''}
     <div id="scanMsg" class="code" style="text-align:center;margin:8px 0;font-size:14px">${msg}</div>
     ${GAS ? `<a href="${SITE_URL}" target="_blank" style="display:block;text-align:center;background:#1d4ed8;color:#fff;border-radius:10px;padding:12px;font-size:16px;margin-bottom:8px;text-decoration:none">🎥 改用網站版（對著條碼直接掃）</a>` : ''}
@@ -744,6 +761,7 @@ async function scanPhoto(inp) {
 function gotCode(code) {
   code = String(code || '').trim(); if (!code) return;
   stopCam();
+  if (SCANCB) { const f = SCANCB; SCANCB = null; SCANBACK = null; return f(code); }
   if (BATCH) return batchCode(code);
   if (!lookupCode(code)) { closeSheet(); document.getElementById('q').value = code; MODE = 'all'; render(); toast('AIERP 找不到條碼 ' + code); }
 }
@@ -1060,42 +1078,192 @@ function drawLocBtn() {
   const n = LOCQ.filter(m => m.st !== '已套用' && m.st !== '失敗').length, bad = LOCQ.filter(m => m.st === '失敗').length;
   b.textContent = LOCM ? '← 回抄貨' : '📦 調庫位' + (n ? '（' + n + '）' : '');
   b.classList.toggle('hide', LOC_ONLY);
+  if (typeof drawSelBar === 'function' && document.getElementById('selbar')) drawSelBar();
   document.body.classList.toggle('locm', LOCM);
   document.querySelector('header h1').textContent = LOCM ? (LOC_ONLY ? 'AIERP 庫位' : '調庫位') + (n ? '｜' + n + ' 筆待套用' : '') + (bad ? '｜' + bad + ' 筆失敗' : '') : 'AIERP 抄貨';
 }
 function toggleLoc() { LOCM = !LOCM; LS.set('locm', LOCM); MODE = LOCM ? 'all' : 'recent'; LIMIT = 60; drawLocBtn(); render(); if (LOCM) locSync(); }
 function locCard(it) {
   const l = curLoc(it.k), p = LOCQ.filter(m => m.sku === it.k && m.st !== '已套用').length;
-  return `<div class="item" id="it_${esc(it.k)}" onclick="openLoc('${esc(it.k)}')">
+  return `<div class="item ${SELM && SEL[it.k] ? 'selon' : ''}" id="it_${esc(it.k)}" onclick="${SELM ? 'selTap' : 'openLoc'}('${esc(it.k)}')">
+    ${SELM ? `<span class="fchk" style="float:right">${SEL[it.k] ? '☑' : '☐'}</span>` : ''}
     <div class="nm">${it.x ? '<span class="neg">[停售]</span> ' : ''}${esc(it.n)}</div>
     <div class="code">${esc(it.k)}${it.sp ? '｜' + esc(it.sp) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
     <div class="locbig">${l ? esc(l) : '<span style="color:var(--bad)">沒有庫位</span>'}${p ? ' <span class="lpend">搬動中 ' + p + '</span>' : ''}</div>
     ${it.x && l ? '<div class="last" style="background:#fee2e2;color:#991b1b">已停售，還佔著庫位</div>' : ''}
   </div>`;
 }
+/* ---------------- 庫位選擇器（2026-12-08 使用者：庫位用「選」的；先選倉，倉不動就選位子，或掃庫位條碼） ----------------
+ * PK = { wh, row, col, layer, back }：按一下就改一個欄位，再叫 back() 重畫叫它的那個畫面。
+ * 排／格／層的按鈕從現在所有品項用過的庫位整理出來；沒有的按「＋」自己加。 */
+let PK = null, SCANCB = null, SCANBACK = null;
+function pkNew(back, wh) { PK = { wh: wh || LOCWH, row: null, col: null, layer: null, back: back }; return PK; }
+function pkIndex(wh) {
+  const idx = {};
+  SNAP.items.forEach(it => lParse(curLoc(it.k)).slots.forEach(s => {
+    if (s.wh !== wh) return;
+    const r = idx[s.row] || (idx[s.row] = {});
+    if (s.col != null) { const c = r[s.col] || (r[s.col] = {}); if (s.layer != null) c[s.layer] = 1; }
+  }));
+  return idx;
+}
+const pkCode = () => PK && PK.row ? PK.row + (PK.col != null ? PK.col : '') + (PK.layer != null ? '-' + PK.layer : '') : '';
+const pkText = () => PK && PK.row ? PK.wh + ' ' + pkCode() : '';
+function pkSet(k, v) {
+  if (v === '?') {
+    const a = prompt(k === 'row' ? '第幾排？（打英文字母，例如 K）' : k === 'col' ? '第幾格？（打數字）' : '第幾層？（打數字）');
+    if (a == null || !String(a).trim()) return;
+    v = k === 'row' ? lHalf(a).trim().toUpperCase().slice(0, 1) : parseInt(lHalf(a), 10);
+    if (k === 'row' ? !/^[A-Z]$/.test(v) : !(v > 0)) return toast('看不懂，請再按一次');
+  }
+  if (k === 'wh') { PK.wh = v; LOCWH = v; LS.set('locwh', v); PK.row = PK.col = PK.layer = null; }
+  else if (k === 'row') { PK.row = PK.row === v ? null : v; PK.col = PK.layer = null; }
+  else if (k === 'col') { PK.col = PK.col === v ? null : v; PK.layer = null; }
+  else PK.layer = PK.layer === v ? null : v;
+  PK.back();
+}
+function pkHtml(title) {
+  const idx = pkIndex(PK.wh), q = s => String(s).replace(/'/g, '');
+  const btn = (k, v, on, label) => `<button class="${on ? 'on' : ''}" onclick="pkSet('${k}',${typeof v === 'number' ? v : `'${q(v)}'`})">${label == null ? v : label}</button>`;
+  const rows = Object.keys(idx).concat(PK.row && !idx[PK.row] ? [PK.row] : []).sort();
+  const cols = PK.row ? Object.keys(idx[PK.row] || {}).map(Number).concat(PK.col != null ? [PK.col] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
+  const lays = PK.col != null ? Object.keys(((idx[PK.row] || {})[PK.col]) || {}).map(Number).concat([1, 2, 3], PK.layer != null ? [PK.layer] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
+  return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
+    <div class="pkl">① 倉別</div><div class="whs">${L_WHS.map(w => btn('wh', w, PK.wh === w)).join('')}</div>
+    <div class="pkl">② 排</div><div class="pkg">${rows.map(r => btn('row', r, PK.row === r, r + ' 排')).join('')}${btn('row', '?', false, '＋ 其他排')}</div>
+    ${PK.row ? `<div class="pkl">③ 格</div><div class="pkg">${cols.map(c => btn('col', c, PK.col === c)).join('')}${btn('col', '?', false, '＋')}</div>` : ''}
+    ${PK.col != null ? `<div class="pkl">④ 層</div><div class="pkg">${lays.map(l => btn('layer', l, PK.layer === l, l + ' 層')).join('')}${btn('layer', '?', false, '＋')}</div>` : ''}
+    <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
+    <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A1-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
+    ${GAS ? '' : '<button class="lscan" onclick="pkScan()">📷 用相機掃庫位條碼</button>'}</div>`;
+}
+function pkFrom(code) {
+  const s = lInput(code, PK.wh);
+  if (!s) { toast('看不懂這個庫位：' + code); return false; }
+  PK.wh = s.wh; PK.row = s.row; PK.col = s.col; PK.layer = s.layer; return true;
+}
+function pkType() { const el = document.getElementById('pkin'); if (el && pkFrom(el.value)) PK.back(); }
+function pkScan() {
+  const back = PK.back;
+  SCANCB = code => { if (pkFrom(code)) toast('庫位：' + pkText()); back(); };
+  SCANBACK = back; openScan();
+}
+/* 這一格符不符合選的條件（只選倉＝整個倉、選到排＝整排…） */
+const pkMatch = s => s.wh === PK.wh && (!PK.row || s.row === PK.row) && (PK.col == null || s.col === PK.col) && (PK.layer == null || s.layer === PK.layer);
+
+/* ---------------- 單一品項：搬走／多放一格（用選的） ---------------- */
+let LOCADD = false;
 function openLoc(sku, keep) {
   const it = BYSKU[sku]; if (!it) return toast('AIERP 沒有這個品項：' + sku);
-  if (sku !== LOCSKU) { LOCSEL = null; LOCSKU = sku; }
+  if (sku !== LOCSKU || !keep) { LOCSEL = null; LOCADD = false; LOCSKU = sku; PK = null; }
   const cur = lParse(curLoc(sku)), mine = LOCQ.filter(m => m.sku === sku).slice(-5).reverse();
-  const old = keep ? (document.getElementById('lcode') || {}).value || '' : '';
+  const picking = LOCSEL != null || LOCADD;
+  if (picking && !PK) pkNew(() => openLoc(sku, true), LOCSEL != null && cur.slots[LOCSEL] ? cur.slots[LOCSEL].wh : LOCWH);
+  const ready = PK && PK.row && PK.col != null;
+  const scroll = keep ? document.getElementById('panel').scrollTop : 0;
   openSheet(`<h2><span>${esc(it.n)}</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
     <div class="code">${esc(it.k)}${it.b ? '｜條碼 ' + esc(it.b) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
     ${it.x && cur.slots.length + cur.notes.length ? `<div class="last" style="background:#fee2e2;color:#991b1b;font-size:16px">這個品項已停售。東西清走了就按：</div>
       <button class="danger lgo" onclick="locClear('${esc(sku)}')">🗑 停售，清掉全部庫位</button>` : ''}
     <div class="ltitle">現在放在</div>
     ${cur.slots.length ? cur.slots.map((s, i) => `<div class="slot ${LOCSEL === i ? 'sel' : ''}"><b>${esc(s.wh)}　${esc(lCode(s) + (s.note || ''))}</b>
-      <button class="pri" onclick="LOCSEL=${LOCSEL === i ? 'null' : i};openLoc('${esc(sku)}',true)">${LOCSEL === i ? '取消' : '搬走'}</button>
+      <button class="pri" onclick="LOCSEL=${LOCSEL === i ? 'null' : i};LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">${LOCSEL === i ? '取消' : '搬走'}</button>
       <button class="danger" onclick="locDo('${esc(sku)}','remove',${i})">拿掉</button></div>`).join('')
       : '<div class="slot"><b style="color:var(--bad)">還沒有庫位</b></div>'}
     ${cur.notes.length ? `<div class="code">備註：${esc(cur.notes.join(' '))}</div>` : ''}
-    <div class="ltitle">${LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到' : '多放一格（新的庫位）'}</div>
-    <div class="whs">${L_WHS.map(w => `<button class="${LOCWH === w ? 'on' : ''}" onclick="LOCWH='${w}';LS.set('locwh',LOCWH);openLoc('${esc(sku)}',true)">${w}</button>`).join('')}</div>
-    <input id="lcode" autocomplete="off" autocapitalize="characters" placeholder="例如 A1-1（A排第1格第1層）" value="${esc(old)}" onkeydown="if(event.key==='Enter')locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">
-    <button class="pri lgo" onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${LOCSEL != null ? '✔ 搬過去' : '＋ 放到這一格'}</button>
+    ${picking ? pkHtml(LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到哪？（倉不動就直接選排、格、層）' : '多放一格：放到哪？')
+      + `<button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${ready ? (LOCSEL != null ? '✔ 搬到 ' : '＋ 放到 ') + esc(pkText()) : '請選到「格」'}</button>
+        <button style="width:100%;margin-top:6px" onclick="LOCSEL=null;LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">取消</button>`
+      : `<button class="pri lgo" onclick="LOCADD=true;PK=null;openLoc('${esc(sku)}',true)">＋ 多放一格</button>`}
     <label class="lphoto">📷 拍照記錄放在哪（之後可以追蹤）<input type="file" accept="image/&#42;" capture="environment" style="display:none" onchange="locPhoto('${esc(sku)}',this)"></label>
     ${mine.length ? '<div class="ltitle">這個品項最近的搬動</div>' + mine.map(locRow).join('') : ''}
     <div class="row" style="margin-top:12px"><button onclick="openLocLog()">📋 調動紀錄（全部）</button></div>`);
-  setTimeout(() => { const el = document.getElementById('lcode'); if (el && !keep) el.focus(); }, 80);
+  if (scroll) document.getElementById('panel').scrollTop = scroll;
+}
+function locDo(sku, act, idx) {
+  const cur = lParse(curLoc(sku)), mv = newMv(sku, act);
+  if (act === 'remove') {
+    const s = cur.slots[idx]; if (!s) return;
+    if (!confirm('確定把 ' + lTxt(s) + ' 拿掉？（東西已經不放那裡了）')) return;
+    mv.from = lTxt(s);
+  } else {
+    const t = lInput(pkText());
+    if (!t || PK.col == null) return toast('請先選到「格」');
+    mv.to = lTxt(t);
+    if (act === 'move') { const s = cur.slots[LOCSEL]; if (!s) return; mv.from = lTxt(s); if (lSame(s, t)) return toast('一樣的位置，不用搬'); }
+    else if (cur.slots.some(s => lSame(s, t))) return toast('已經有這一格了');
+  }
+  LOCQ.push(mv); LOCSEL = null; LOCADD = false; PK = null; saveLoc();
+  toast(act === 'move' ? '已搬：' + mv.from + ' → ' + mv.to : act === 'add' ? '已加：' + mv.to : '已拿掉：' + mv.from);
+  openLoc(sku); clearTimeout(locDo.t); locDo.t = setTimeout(locSync, 1500);
+}
+
+/* ---------------- 📍 照庫位找：品名不知道也沒關係，選倉／排／格／層，看那裡放了什麼，可以勾好幾樣一起搬 ---------------- */
+let FINDSEL = {}, FINDHITS = [];
+function openFind(keep) {
+  if (!keep || !PK) { pkNew(() => openFind(true)); FINDSEL = {}; }
+  const scroll = keep ? document.getElementById('panel').scrollTop : 0;
+  const hits = PK.row ? SNAP.items.filter(it => lParse(curLoc(it.k)).slots.some(pkMatch)) : [];
+  FINDHITS = hits.map(it => it.k);
+  const n = Object.keys(FINDSEL).length;
+  openSheet(`<h2><span>📍 照庫位找</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
+    ${pkHtml('選到哪一層都可以：只選排＝整排的東西')}
+    <div class="ltitle">${PK.row ? esc(pkText()) + ' 放了 ' + hits.length + ' 樣' : '先選排'}</div>
+    ${hits.length ? `<div class="row" style="margin-bottom:6px"><button onclick="FINDHITS.forEach(k=>{FINDSEL[k]=1});openFind(true)">全選</button><button onclick="FINDSEL={};openFind(true)">全不選</button></div>` : ''}
+    ${hits.slice(0, 200).map(it => `<div class="fitem ${FINDSEL[it.k] ? 'on' : ''}" onclick="if(FINDSEL['${esc(it.k)}'])delete FINDSEL['${esc(it.k)}'];else FINDSEL['${esc(it.k)}']=1;openFind(true)">
+      <span class="fchk">${FINDSEL[it.k] ? '☑' : '☐'}</span><div style="flex:1"><b>${esc(it.n)}</b><div class="code">${esc(it.k)}｜${esc(curLoc(it.k))}｜庫存 ${numTxt(it.oh)}</div></div>
+      <button class="ghost" onclick="event.stopPropagation();openLoc('${esc(it.k)}')">單獨調</button></div>`).join('')}
+    ${n ? `<button class="pri lgo" onclick="openMoveTo(Object.keys(FINDSEL), {wh:'${PK.wh}',row:${PK.row ? `'${PK.row}'` : 'null'},col:${PK.col == null ? 'null' : PK.col},layer:${PK.layer == null ? 'null' : PK.layer}})">把勾的 ${n} 樣搬到別的地方</button>` : ''}`);
+  if (scroll) document.getElementById('panel').scrollTop = scroll;
+}
+
+/* ---------------- 多選（清單上一次勾好幾樣）→ 一起搬到同一格 ---------------- */
+let SELM = false, SEL = {};
+function toggleSel() { SELM = !SELM; SEL = {}; render(); drawSelBar(); }
+function selTap(k) { if (SEL[k]) delete SEL[k]; else SEL[k] = 1; softRender(); drawSelBar(); }
+function drawSelBar() {
+  let b = document.getElementById('selbar');
+  if (!b) { b = document.createElement('div'); b.id = 'selbar'; b.className = 'cart'; document.getElementById('app').appendChild(b); }
+  const n = Object.keys(SEL).length;
+  b.classList.toggle('hide', !(LOCM && SELM));
+  b.innerHTML = `<div class="t">已勾 <b>${n}</b> 樣</div>${n ? `<button onclick="openMoveTo(Object.keys(SEL), null)">搬到…</button>` : ''}<button style="background:#374151;color:#fff" onclick="toggleSel()">結束多選</button>`;
+}
+let MOVESKUS = [], MOVEFROM = null;
+function openMoveTo(skus, from, keep) {
+  if (!keep) { MOVESKUS = skus.slice(); MOVEFROM = from; pkNew(() => openMoveTo(null, null, true), from ? from.wh : LOCWH); }
+  const ready = PK.row && PK.col != null;
+  const scroll = keep ? document.getElementById('panel').scrollTop : 0;
+  openSheet(`<h2><span>把 ${MOVESKUS.length} 樣搬到哪？</span><button class="ghost" onclick="closeSheet()">取消</button></h2>
+    <div class="code">${MOVESKUS.slice(0, 8).map(k => esc((BYSKU[k] || {}).n || k)).join('、')}${MOVESKUS.length > 8 ? '…' : ''}</div>
+    ${pkHtml('先選倉；倉不動就直接選排、格、層')}
+    <button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="moveMany('move')">${ready ? '✔ 全部搬到 ' + esc(pkText()) : '請選到「格」'}</button>
+    ${ready ? `<button style="width:100%;margin-top:6px;padding:14px;font-size:16px" onclick="moveMany('add')">＋ 只多放一格（原本的位置留著）</button>` : ''}
+    <div class="code" style="margin-top:8px">搬：原本只有一格的直接搬過去；原本放好幾格的${MOVEFROM ? '，搬剛剛找的那一格' : '會跳過，請單獨調'}；沒庫位的直接放上去。</div>`);
+  if (scroll) document.getElementById('panel').scrollTop = scroll;
+}
+function moveMany(act) {
+  const t = lInput(pkText()); if (!t || PK.col == null) return toast('請先選到「格」');
+  const done = [], skip = [];
+  const fromPk = MOVEFROM ? Object.assign({}, MOVEFROM) : null;
+  const match = s => fromPk && s.wh === fromPk.wh && (!fromPk.row || s.row === fromPk.row) && (fromPk.col == null || s.col === fromPk.col) && (fromPk.layer == null || s.layer === fromPk.layer);
+  MOVESKUS.forEach(k => {
+    const it = BYSKU[k]; if (!it) return;
+    const slots = lParse(curLoc(k)).slots;
+    if (slots.some(s => lSame(s, t))) { skip.push(it.n + '（本來就在這格）'); return; }
+    let mv;
+    if (act === 'add' || !slots.length) { mv = newMv(k, 'add'); mv.to = lTxt(t); }
+    else {
+      const c = fromPk ? slots.filter(match) : slots;
+      if (c.length !== 1) { skip.push(it.n + '（放好幾格，請單獨調）'); return; }
+      mv = newMv(k, 'move'); mv.from = lTxt(c[0]); mv.to = lTxt(t);
+    }
+    LOCQ.push(mv); done.push(it.n);
+  });
+  saveLoc(); SEL = {}; SELM = false; FINDSEL = {}; drawSelBar(); setTimeout(locSync, 1500);
+  openSheet(`<h2><span>好了</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
+    <div class="last" style="font-size:17px">${act === 'add' ? '加上' : '搬到'} <b>${esc(lTxt(t))}</b>：${done.length} 樣</div>
+    ${done.map(n => `<div class="lrow">✔ ${esc(n)}</div>`).join('')}
+    ${skip.length ? '<div class="ltitle" style="color:var(--bad)">沒動的</div>' + skip.map(n => `<div class="lrow">${esc(n)}</div>`).join('') : ''}`);
 }
 function locRow(m) {
   const t = new Date(m.t), tt = (t.getMonth() + 1) + '/' + t.getDate() + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
@@ -1105,25 +1273,6 @@ function locRow(m) {
   const cls = st === '已套用' ? 'ok' : st === '失敗' ? 'bad' : 'wait';
   return `<div class="lrow">${m.thumb ? `<img class="lthumb" src="${m.thumb}" onclick="locBig('${esc(m.id)}')">` : ''}<div><b>${what}</b>　<span class="lst ${cls}">${esc(st)}</span>${st === '失敗' && m.mine ? ` <button class="ghost" style="padding:0 6px" onclick="locDrop('${esc(m.id)}')">知道了</button>` : ''}</div>
     <div class="code">${tt}｜${esc(m.by || '')}${m.sku && !m.noSku ? '｜' + esc(m.sku) + ' ' + esc(m.name || '') : ''}${m.err ? '｜<span style="color:var(--bad)">' + esc(m.err) + '</span>' : ''}</div></div>`;
-}
-function locDo(sku, act, idx) {
-  const it = BYSKU[sku], cur = lParse(curLoc(sku));
-  const mv = { id: 'L' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), t: Date.now(), by: WHO.name || '', sku: sku, name: it ? it.n : '', act: act, from: '', to: '', mine: true };
-  if (act === 'remove') {
-    const s = cur.slots[idx]; if (!s) return;
-    if (!confirm('確定把 ' + lTxt(s) + ' 拿掉？（東西已經不放那裡了）')) return;
-    mv.from = lTxt(s);
-  } else {
-    const raw = (document.getElementById('lcode') || {}).value || '';
-    const t = lInput(raw, LOCWH);
-    if (!t) return toast('看不懂這個庫位，請打像 A1-1 這樣');
-    mv.to = lTxt(t);
-    if (act === 'move') { const s = cur.slots[LOCSEL]; if (!s) return; mv.from = lTxt(s); if (lSame(s, t) && (s.note || '') === (t.note || '')) return toast('一樣的位置，不用搬'); }
-    else if (cur.slots.some(s => lSame(s, t) && (s.note || '') === (t.note || ''))) return toast('已經有這一格了');
-  }
-  LOCQ.push(mv); LOCSEL = null; saveLoc();
-  toast(act === 'move' ? '已搬：' + mv.from + ' → ' + mv.to : act === 'add' ? '已加：' + mv.to : '已拿掉：' + mv.from);
-  openLoc(sku); clearTimeout(locDo.t); locDo.t = setTimeout(locSync, 1500);
 }
 function newMv(sku, act) {
   const it = BYSKU[sku];
@@ -1166,13 +1315,12 @@ async function locBig(id) {
 let BATCH = null; const PHMEM = {};
 function openBatch() {
   if (!BATCH) {
+    if (!PK || PK.tag !== 'batch') { pkNew(() => openBatch()); PK.tag = 'batch'; }
+    const ready = PK.row && PK.col != null;
     openSheet(`<h2><span>🧺 一格放多個</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
-      <div class="ltitle">先選這一格</div>
-      <div class="whs">${L_WHS.map(w => `<button class="${LOCWH === w ? 'on' : ''}" onclick="LOCWH='${w}';LS.set('locwh',LOCWH);BATCH=null;openBatch()">${w}</button>`).join('')}</div>
-      <input id="lcode" autocomplete="off" autocapitalize="characters" placeholder="例如 A1-1" onkeydown="if(event.key==='Enter')batchStart()">
-      <button class="pri lgo" onclick="batchStart()">開始掃這一格的東西</button>
+      ${pkHtml('先選這一格')}
+      <button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="batchStart()">${ready ? '開始掃 ' + esc(pkText()) + ' 的東西' : '請選到「格」'}</button>
       <div class="code" style="margin-top:8px">掃到的品項都會「多放一格」到這裡，原本的庫位不會被拿掉。</div>`);
-    setTimeout(() => { const el = document.getElementById('lcode'); if (el) el.focus(); }, 80);
     return;
   }
   openSheet(`<h2><span>🧺 ${esc(BATCH.slot)}</span><button class="ghost" onclick="BATCH=null;closeSheet()">結束</button></h2>
@@ -1186,8 +1334,8 @@ function openBatch() {
   setTimeout(() => { const el = document.getElementById('bcode'); if (el) el.focus(); }, 80);
 }
 function batchStart() {
-  const t = lInput((document.getElementById('lcode') || {}).value || '', LOCWH);
-  if (!t) return toast('看不懂這個庫位，請打像 A1-1 這樣');
+  const t = lInput(pkText());
+  if (!t || PK.col == null) return toast('請先選到「格」');
   BATCH = { slot: lTxt(t), done: [] }; openBatch();
 }
 function batchCode(code) {
@@ -1202,7 +1350,10 @@ function batchCode(code) {
   BATCH.done.push({ k: it.k, n: it.n, msg: '已加上（現在：' + curLoc(it.k) + '）' });
   toast('已加：' + it.n); openBatch(); clearTimeout(batchCode.t); batchCode.t = setTimeout(locSync, 3000);
 }
-function closeScan() { if (BATCH) { stopCam(); openBatch(); } else closeSheet(); }
+function closeScan() {
+  if (SCANCB) { SCANCB = null; stopCam(); const b = SCANBACK; SCANBACK = null; return b ? b() : closeSheet(); }
+  if (BATCH) { stopCam(); openBatch(); } else closeSheet();
+}
 
 function locDrop(id) { LOCQ = LOCQ.filter(m => m.id !== id); saveLoc(); if (LOCSKU && !document.getElementById('sheet').classList.contains('hide')) openLoc(LOCSKU); }
 /* 上傳沒傳過的 → 問這幾筆的結果＋別人（或 AIERP）最近改過的庫位 */
@@ -1282,7 +1433,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 c8ca013374）
+// 離線快取：沒訊號也能打開這一頁（網站版 641609b7a2）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
