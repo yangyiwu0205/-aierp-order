@@ -15,7 +15,7 @@ button.danger{background:#fee2e2;color:var(--bad)}
 input,textarea,select{font:inherit;border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:#fff;color:var(--ink);width:100%}
 .hide{display:none!important}
 header{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);padding:10px 12px 8px}
-.top{display:flex;align-items:center;gap:6px}
+.top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;row-gap:2px}
 .top h1{font-size:17px;margin:0;white-space:nowrap}
 .top .sp{flex:1}
 .top button.ghost{padding:6px 4px;font-size:14px}
@@ -96,6 +96,24 @@ body.typing .cart{display:none!important}
 .ci .r{text-align:right;font-size:14px;white-space:nowrap}
 .ctot{text-align:right;font-size:18px;font-weight:700;margin-top:12px}
 .nocost .cst{display:none!important}
+/* 調庫位模式 */
+body.locm .crow, body.locm #cart, body.locm #costBtn, body.locm .cst{display:none!important}
+body.locm .item{cursor:pointer}
+.locbig{font-size:20px;font-weight:700;color:var(--pri);margin-top:4px;word-break:break-all}
+.lpend{font-size:12px;background:#fef3c7;color:#92400e;border-radius:10px;padding:2px 8px;font-weight:600;vertical-align:middle}
+.ltitle{font-size:14px;color:var(--sub);margin:14px 0 4px}
+.slot{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin:6px 0;font-size:20px}
+.slot b{flex:1}
+.slot button{padding:12px 16px;font-size:16px}
+.slot.sel{background:#fef3c7;border-color:#f59e0b}
+.whs{display:flex;gap:8px;margin-bottom:8px}
+.whs button{flex:1;padding:14px;font-size:18px;font-weight:600}
+.whs button.on{background:var(--pri);color:#fff}
+#lcode{width:100%;box-sizing:border-box;font-size:26px;font-weight:700;padding:12px;text-transform:uppercase;letter-spacing:1px}
+.lgo{width:100%;margin-top:10px;padding:16px;font-size:19px;font-weight:700}
+.lrow{border-bottom:1px solid var(--line);padding:8px 0;font-size:15px}
+.lst{font-size:12px;border-radius:10px;padding:1px 8px}
+.lst.ok{background:#dcfce7;color:#166534}.lst.bad{background:#fee2e2;color:#991b1b}.lst.wait{background:#fef3c7;color:#92400e}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f766e">
@@ -122,6 +140,7 @@ body.typing .cart{display:none!important}
       <h1>AIERP 抄貨</h1>
       <span class="net on" id="net" onclick="syncNow(true)">● 線上</span>
       <span class="sp"></span>
+      <button class="ghost" id="locBtn" onclick="toggleLoc()">📦 調庫位</button>
       <button class="ghost" id="costBtn" onclick="toggleCost()">顯示成本</button>
       <button class="ghost" onclick="openOrders()">抄貨紀錄</button>
     </div>
@@ -287,6 +306,8 @@ async function boot() {
   document.getElementById('app').classList.remove('hide');
   document.getElementById('day').value = DAY;
   drawCust(); updateCart(); setNet(navigator.onLine);
+  if (LOCM) MODE = 'all';
+  drawLocBtn();
   const cached = await IDB.get('snap');
   if (cached) { useSnap(cached); HALL = (await IDB.get('hist')) || {}; useCust(); syncCo(); render(); }
   else document.getElementById('list').innerHTML = '<div class="center">第一次使用，下載 AIERP 品項中（約 1MB）…</div>';
@@ -296,7 +317,7 @@ async function boot() {
     if (!cached) document.getElementById('list').innerHTML = `<div class="center">${e.net ? '沒有網路，第一次要先在有網路的地方打開一次' : esc(e.message)}<br><br><button onclick="location.reload()">再試一次</button></div>`;
     else if (!e.net) toast(e.message);
   }
-  syncNow();
+  syncNow(); locSync();
 }
 async function refreshData(force) {
   const v = (await call('ver')).data, have = LS.get('ver', {});
@@ -441,7 +462,8 @@ function setDay(d) { DAY = d || today(); document.getElementById('day').value = 
 
 /* ---------------- 列表 ---------------- */
 function drawChips() {
-  const cs = [['recent', '最近有賣'], ['cust', '這客戶叫過'], ['order', '這張單'], ['stock', '有庫存'], ['all', '全部']];
+  const cs = LOCM ? [['all', '全部'], ['stock', '有庫存'], ['noloc', '沒有庫位'], ['moved', '剛調過']]
+    : [['recent', '最近有賣'], ['cust', '這客戶叫過'], ['order', '這張單'], ['stock', '有庫存'], ['all', '全部']];
   document.getElementById('chips').innerHTML = cs.filter(c => (c[0] !== 'cust' && c[0] !== 'order') || CUST)
     .map(c => `<button class="${MODE === c[0] ? 'on' : ''}" onclick="MODE='${c[0]}';LIMIT=60;render()">${c[1]}</button>`).join('');
 }
@@ -493,10 +515,12 @@ if (window.visualViewport) {
 function matches() {
   const q = document.getElementById('q').value.trim().toLowerCase();
   let arr = SNAP.items;
-  if (q) { const ws = q.split(/\s+/); arr = arr.filter(it => { const h = (it.n + ' ' + it.k + ' ' + it.b + ' ' + it.sp + ' ' + it.l).toLowerCase(); return ws.every(w => h.includes(w)); }); }
+  if (q) { const ws = q.split(/\s+/); arr = arr.filter(it => { const h = (it.n + ' ' + it.k + ' ' + it.b + ' ' + it.sp + ' ' + (LOCM ? curLoc(it.k) : it.l)).toLowerCase(); return ws.every(w => h.includes(w)); }); }
   if (MODE === 'cust') arr = arr.filter(it => HIST[it.k]).sort((a, b) => HIST[b.k][0].localeCompare(HIST[a.k][0]) || HIST[b.k][3] - HIST[a.k][3]);
   else if (MODE === 'order') { const o = curOrder(); const ks = o ? o.items.map(x => x.code) : []; arr = ks.map(k => BYSKU[k]).filter(Boolean).filter(it => arr.includes(it)); }
   else if (MODE === 'stock') arr = arr.filter(it => it.oh > 0);
+  else if (MODE === 'noloc') arr = arr.filter(it => !curLoc(it.k));
+  else if (MODE === 'moved') { const ks = {}; LOCQ.forEach(m => { ks[m.sku] = 1; }); Object.keys(LOCOVR).forEach(k => { ks[k] = 1; }); arr = arr.filter(it => ks[it.k]); }
   else if (MODE === 'recent' && !q) arr = arr.filter(it => it.d.length).sort((a, b) => b.d[0].localeCompare(a.d[0]));
   else if (MODE === 'recent') arr = arr.slice().sort((a, b) => (b.d[0] || '').localeCompare(a.d[0] || ''));
   return arr;
@@ -514,7 +538,7 @@ function render() {
   const arr = matches();
   document.getElementById('metaTxt').textContent = `${arr.length} 項｜庫存同步 ${String(SNAP.sync || SNAP.at).slice(5, 16)}｜銷售到 ${ymd(SNAP.lastSale).slice(5)}`;
   const show = arr.slice(0, LIMIT);
-  document.getElementById('list').innerHTML = show.length ? show.map(card).join('') +
+  document.getElementById('list').innerHTML = show.length ? show.map(LOCM ? locCard : card).join('') +
     (arr.length > LIMIT ? `<button class="more" onclick="LIMIT+=100;render()">再顯示 ${Math.min(100, arr.length - LIMIT)} 項（共 ${arr.length}）</button>` : '')
     : `<div class="center">${MODE === 'cust' ? '這個客戶兩年內沒叫過符合的品項' : MODE === 'order' ? '這張單還沒有品項' : '沒有符合的品項'}</div>`;
 }
@@ -591,6 +615,7 @@ ${dup}（AIERP 銷貨紀錄）
   if (fromSheet) closeSheet();
 }
 function openItem(sku) {
+  if (LOCM) return openLoc(sku);
   const it = BYSKU[sku]; if (!it) return toast('AIERP 沒有這個品項：' + sku);
   const h = HIST[it.k], v = vals(it), c = COSTS && COSTS[sku];
   const kv = [['貨號', esc(it.k)], ['規格', esc(it.sp)], ['條碼', esc(it.b)], ['單位', esc(it.u)], ['儲位', esc(it.l)], ['分類', esc(it.c)],
@@ -944,6 +969,196 @@ async function refreshOrders() {
 function openSheet(html) { document.getElementById('panel').innerHTML = html; document.getElementById('sheet').classList.remove('hide'); document.getElementById('panel').scrollTop = 0; }
 function closeSheet() { stopCam(); document.getElementById('sheet').classList.add('hide'); render(); updateCart(); }
 
+/* ---------------- 📦 調庫位（2026-12-08 使用者：手機即時調庫位，跟抄貨一樣離線先存、有網路再上傳，記每次移動和經手人） ----------------
+ * 每搬一次記一筆（L 開頭的本機ID）存在手機 locq，馬上在手機上改給你看；有網路就上傳，
+ * AIERP 主機每分鐘來拿去改庫位，改好標「已套用」（失敗會寫原因，例如那格已經不在那裡）。
+ * 庫位寫法跟 AIERP 一樣：A1-1＝A 排第 1 格第 1 層；外倉的格子前面寫「外倉」，沒寫＝總倉。一個品項可以放好幾格。
+ * 下面的拆格子／寫回文字跟 erp-hub/web/locations.mjs 同一套規則（改那邊要一起改）。 */
+const L_WHS = ['總倉', '外倉'];
+const lHalf = s => String(s == null ? '' : s).replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ');
+const L_SLOT = /([A-Za-z])\s*排?\s*(\d{1,3})?(?:\s*-\s*(\d{1,2}))?([^\sA-Za-z0-9,，、\/;；]*)/g;
+const lCode = s => s.row + (s.col == null ? '' : s.col) + (s.layer != null ? '-' + s.layer : '');
+function lParse(text) {
+  const src = lHalf(text).trim(), out = { slots: [], notes: [] };
+  if (!src) return out;
+  const marks = [];
+  [[/二廠|外倉/g, '外倉'], [/總倉/g, '總倉']].forEach(p => { let m; while ((m = p[0].exec(src))) marks.push({ at: m.index, len: m[0].length, wh: p[1] }); });
+  marks.sort((a, b) => a.at - b.at);
+  const segs = []; let pos = 0, wh = '總倉';
+  marks.forEach(m => { segs.push({ wh: wh, s: src.slice(pos, m.at) }); wh = m.wh; pos = m.at + m.len; });
+  segs.push({ wh: wh, s: src.slice(pos) });
+  segs.forEach(seg => {
+    let rest = seg.s, m; L_SLOT.lastIndex = 0;
+    while ((m = L_SLOT.exec(seg.s))) {
+      if (!m[0]) { L_SLOT.lastIndex++; continue; }
+      const prev = seg.s[m.index - 1];
+      if (prev && /[A-Za-z0-9]/.test(prev)) continue;
+      const sl = { wh: seg.wh, row: m[1].toUpperCase(), col: m[2] != null ? +m[2] : null, layer: m[3] != null ? +m[3] : null, note: (m[4] || '').replace(/^排/, '').trim() };
+      out.slots.push(sl); rest = rest.replace(m[0], ' ');
+    }
+    const left = rest.replace(/[\s,，、\/;；.?？]+/g, ' ').trim();
+    if (left) out.notes.push(left);
+  });
+  return out;
+}
+function lFormat(slots, notes) {
+  const parts = [];
+  L_WHS.concat(slots.map(s => s.wh).filter(w => L_WHS.indexOf(w) < 0)).filter((w, i, a) => a.indexOf(w) === i).forEach(wh => {
+    const mine = slots.filter(s => s.wh === wh); if (!mine.length) return;
+    const codes = mine.map(s => lCode(s) + (s.note || '')).join(' ');
+    parts.push(wh === '總倉' ? codes : wh + ' ' + codes);
+  });
+  return parts.concat(notes || []).join(' ').trim();
+}
+function lInput(input, wh) {
+  const p = lParse(input); if (p.slots.length !== 1) return null;
+  const s = p.slots[0];
+  if (wh && !/二廠|外倉|總倉/.test(lHalf(input))) s.wh = wh;
+  return L_WHS.indexOf(s.wh) < 0 ? null : s;
+}
+const lSame = (a, b) => a.wh === b.wh && lCode(a) === lCode(b);
+const lTxt = s => s.wh + ' ' + lCode(s) + (s.note || '');
+/* 一筆搬動套在庫位文字上（跟主機一樣的算法）；不合理回 null */
+function lApply(text, mv) {
+  const cur = lParse(text), slots = cur.slots.slice();
+  if (mv.act === 'move' || mv.act === 'remove') {
+    const f = lInput(mv.from); if (!f) return null;
+    const i = slots.findIndex(s => lSame(s, f)); if (i < 0) return null;
+    slots.splice(i, 1);
+  }
+  if (mv.act === 'move' || mv.act === 'add') {
+    const t = lInput(mv.to); if (!t) return null;
+    const j = slots.findIndex(s => lSame(s, t)); if (j >= 0) slots.splice(j, 1);
+    slots.push(t);
+  }
+  return lFormat(slots, cur.notes);
+}
+
+let LOCM = LS.get('locm', false), LOCQ = LS.get('locq', []), LOCOVR = LS.get('locovr', {});
+let LOCWH = LS.get('locwh', '總倉'), LOCSEL = null, LOCSKU = '', LOCSYNC = false;
+const snapMs = () => { const a = SNAP && (SNAP.at || ''); const t = Date.parse(String(a).replace(' ', 'T') + '+08:00'); return isNaN(t) ? 0 : t; };
+function saveLoc() { LS.set('locq', LOCQ); LS.set('locovr', LOCOVR); drawLocBtn(); }
+/* 這個品項現在的庫位：早上的品項資料 → 主機已套用過的（比早上新才算）→ 還在路上的搬動 */
+function curLoc(sku) {
+  const it = BYSKU[sku]; let t = it ? it.l || '' : '';
+  const o = LOCOVR[sku]; if (o && o.at > snapMs()) t = o.after;
+  LOCQ.filter(m => m.sku === sku && m.st !== '已套用' && m.st !== '失敗').forEach(m => { const a = lApply(t, m); if (a != null) t = a; });
+  return t;
+}
+function drawLocBtn() {
+  const b = document.getElementById('locBtn'); if (!b) return;
+  const n = LOCQ.filter(m => m.st !== '已套用' && m.st !== '失敗').length, bad = LOCQ.filter(m => m.st === '失敗').length;
+  b.textContent = LOCM ? '← 回抄貨' : '📦 調庫位' + (n ? '（' + n + '）' : '');
+  document.body.classList.toggle('locm', LOCM);
+  document.querySelector('header h1').textContent = LOCM ? '調庫位' + (n ? '｜' + n + ' 筆待套用' : '') + (bad ? '｜' + bad + ' 筆失敗' : '') : 'AIERP 抄貨';
+}
+function toggleLoc() { LOCM = !LOCM; LS.set('locm', LOCM); MODE = LOCM ? 'all' : 'recent'; LIMIT = 60; drawLocBtn(); render(); if (LOCM) locSync(); }
+function locCard(it) {
+  const l = curLoc(it.k), p = LOCQ.filter(m => m.sku === it.k && m.st !== '已套用').length;
+  return `<div class="item" id="it_${esc(it.k)}" onclick="openLoc('${esc(it.k)}')">
+    <div class="nm">${it.x ? '<span class="neg">[停售]</span> ' : ''}${esc(it.n)}</div>
+    <div class="code">${esc(it.k)}${it.sp ? '｜' + esc(it.sp) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
+    <div class="locbig">${l ? esc(l) : '<span style="color:var(--bad)">沒有庫位</span>'}${p ? ' <span class="lpend">搬動中 ' + p + '</span>' : ''}</div>
+  </div>`;
+}
+function openLoc(sku, keep) {
+  const it = BYSKU[sku]; if (!it) return toast('AIERP 沒有這個品項：' + sku);
+  if (sku !== LOCSKU) { LOCSEL = null; LOCSKU = sku; }
+  const cur = lParse(curLoc(sku)), mine = LOCQ.filter(m => m.sku === sku).slice(-5).reverse();
+  const old = keep ? (document.getElementById('lcode') || {}).value || '' : '';
+  openSheet(`<h2><span>${esc(it.n)}</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
+    <div class="code">${esc(it.k)}${it.b ? '｜條碼 ' + esc(it.b) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
+    <div class="ltitle">現在放在</div>
+    ${cur.slots.length ? cur.slots.map((s, i) => `<div class="slot ${LOCSEL === i ? 'sel' : ''}"><b>${esc(s.wh)}　${esc(lCode(s) + (s.note || ''))}</b>
+      <button class="pri" onclick="LOCSEL=${LOCSEL === i ? 'null' : i};openLoc('${esc(sku)}',true)">${LOCSEL === i ? '取消' : '搬走'}</button>
+      <button class="danger" onclick="locDo('${esc(sku)}','remove',${i})">拿掉</button></div>`).join('')
+      : '<div class="slot"><b style="color:var(--bad)">還沒有庫位</b></div>'}
+    ${cur.notes.length ? `<div class="code">備註：${esc(cur.notes.join(' '))}</div>` : ''}
+    <div class="ltitle">${LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到' : '多放一格（新的庫位）'}</div>
+    <div class="whs">${L_WHS.map(w => `<button class="${LOCWH === w ? 'on' : ''}" onclick="LOCWH='${w}';LS.set('locwh',LOCWH);openLoc('${esc(sku)}',true)">${w}</button>`).join('')}</div>
+    <input id="lcode" autocomplete="off" autocapitalize="characters" placeholder="例如 A1-1（A排第1格第1層）" value="${esc(old)}" onkeydown="if(event.key==='Enter')locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">
+    <button class="pri lgo" onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${LOCSEL != null ? '✔ 搬過去' : '＋ 放到這一格'}</button>
+    ${mine.length ? '<div class="ltitle">這個品項最近的搬動</div>' + mine.map(locRow).join('') : ''}
+    <div class="row" style="margin-top:12px"><button onclick="openLocLog()">📋 調動紀錄（全部）</button></div>`);
+  setTimeout(() => { const el = document.getElementById('lcode'); if (el && !keep) el.focus(); }, 80);
+}
+function locRow(m) {
+  const t = new Date(m.t), tt = (t.getMonth() + 1) + '/' + t.getDate() + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+  const what = m.act === 'move' ? esc(m.from) + ' → ' + esc(m.to) : m.act === 'add' ? '＋ ' + esc(m.to) : '拿掉 ' + esc(m.from);
+  const st = m.st || (m.up ? '待套用' : '還沒上傳');
+  const cls = st === '已套用' ? 'ok' : st === '失敗' ? 'bad' : 'wait';
+  return `<div class="lrow"><div><b>${what}</b>　<span class="lst ${cls}">${esc(st)}</span>${st === '失敗' && m.mine ? ` <button class="ghost" style="padding:0 6px" onclick="locDrop('${esc(m.id)}')">知道了</button>` : ''}</div>
+    <div class="code">${tt}｜${esc(m.by || '')}${m.sku && !m.noSku ? '｜' + esc(m.sku) + ' ' + esc(m.name || '') : ''}${m.err ? '｜<span style="color:var(--bad)">' + esc(m.err) + '</span>' : ''}</div></div>`;
+}
+function locDo(sku, act, idx) {
+  const it = BYSKU[sku], cur = lParse(curLoc(sku));
+  const mv = { id: 'L' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), t: Date.now(), by: WHO.name || '', sku: sku, name: it ? it.n : '', act: act, from: '', to: '', mine: true };
+  if (act === 'remove') {
+    const s = cur.slots[idx]; if (!s) return;
+    if (!confirm('確定把 ' + lTxt(s) + ' 拿掉？（東西已經不放那裡了）')) return;
+    mv.from = lTxt(s);
+  } else {
+    const raw = (document.getElementById('lcode') || {}).value || '';
+    const t = lInput(raw, LOCWH);
+    if (!t) return toast('看不懂這個庫位，請打像 A1-1 這樣');
+    mv.to = lTxt(t);
+    if (act === 'move') { const s = cur.slots[LOCSEL]; if (!s) return; mv.from = lTxt(s); if (lSame(s, t) && (s.note || '') === (t.note || '')) return toast('一樣的位置，不用搬'); }
+    else if (cur.slots.some(s => lSame(s, t) && (s.note || '') === (t.note || ''))) return toast('已經有這一格了');
+  }
+  LOCQ.push(mv); LOCSEL = null; saveLoc();
+  toast(act === 'move' ? '已搬：' + mv.from + ' → ' + mv.to : act === 'add' ? '已加：' + mv.to : '已拿掉：' + mv.from);
+  openLoc(sku); clearTimeout(locDo.t); locDo.t = setTimeout(locSync, 1500);
+}
+function locDrop(id) { LOCQ = LOCQ.filter(m => m.id !== id); saveLoc(); if (LOCSKU && !document.getElementById('sheet').classList.contains('hide')) openLoc(LOCSKU); }
+/* 上傳沒傳過的 → 問這幾筆的結果＋別人（或 AIERP）最近改過的庫位 */
+async function locSync(manual) {
+  if (LOCSYNC || !PIN) return;
+  const ups = LOCQ.filter(m => !m.up), wait = LOCQ.filter(m => m.st !== '已套用' && m.st !== '失敗');
+  if (!ups.length && !wait.length && !LOCM) return;
+  LOCSYNC = true;
+  try {
+    if (ups.length) {
+      const r = (await call('syncLocMoves', { moves: ups.map(m => ({ id: m.id, t: m.t, by: m.by, sku: m.sku, name: m.name, act: m.act, from: m.from, to: m.to })), dev: deviceName() })).data;
+      r.forEach(x => { const m = LOCQ.find(y => y.id === x.id); if (m && x.st !== '沒收到') { m.up = true; m.st = x.st; } });
+    }
+    const since = Math.max(LS.get('locsince', 0), snapMs() - 60000);
+    const r = (await call('locMoves', { ids: LOCQ.filter(m => m.up && m.st !== '已套用' && m.st !== '失敗').map(m => m.id), since: since })).data;
+    let top = since;
+    Object.keys(r.recent || {}).forEach(k => { const v = r.recent[k]; if (!LOCOVR[k] || LOCOVR[k].at < v.at) LOCOVR[k] = v; if (v.at > top) top = v.at; });
+    (r.mine || []).forEach(x => { const m = LOCQ.find(y => y.id === x.id); if (!m) return; m.st = x.st; m.err = x.err; if (x.st === '已套用') { m.doneAt = x.at; if (!LOCOVR[m.sku] || LOCOVR[m.sku].at < x.at) LOCOVR[m.sku] = { at: x.at, after: x.after }; } });
+    LS.set('locsince', top);
+    // 已套用的留 2 天給你看，失敗的留到你按「知道了」；早上的品項資料已經包含的套用紀錄就不用再蓋
+    const keep = Date.now() - 2 * 864e5, sm = snapMs();
+    LOCQ = LOCQ.filter(m => m.st !== '已套用' || (m.doneAt || m.t) > keep);
+    Object.keys(LOCOVR).forEach(k => { if (LOCOVR[k].at <= sm) delete LOCOVR[k]; });
+    saveLoc();
+    if (manual) toast('已跟雲端對過');
+    if (LOCM) {
+      if (document.getElementById('sheet').classList.contains('hide')) softRender();
+      else if (LOCSKU && document.getElementById('lcode') && !document.getElementById('lcode').value && document.activeElement !== document.getElementById('lcode')) openLoc(LOCSKU, true);
+    }
+  } catch (e) {
+    if (manual) toast(e.net ? '沒有網路，有網路會自動上傳' : '上傳失敗：' + e.message);
+  } finally { LOCSYNC = false; }
+}
+let LOGALL = false;
+async function openLocLog() {
+  const local = LOCQ.slice().reverse();
+  openSheet(`<h2><span>庫位調動紀錄</span><button class="ghost" onclick="${LOCSKU ? `openLoc('${esc(LOCSKU)}')` : 'closeSheet()'}">返回</button></h2>
+    <div class="chips"><button class="${LOGALL ? '' : 'on'}" onclick="LOGALL=false;openLocLog()">我調的</button><button class="${LOGALL ? 'on' : ''}" onclick="LOGALL=true;openLocLog()">全部的人</button><button onclick="locSync(true).then(openLocLog)">↻ 跟雲端對一次</button></div>
+    <div id="llog">${local.length ? '<div class="ltitle">這支手機</div>' + local.map(locRow).join('') : ''}<div class="center">讀取雲端紀錄…</div></div>`);
+  try {
+    const list = (await call('locLog', { days: 3, by: LOGALL ? '' : WHO.name })).data;
+    const el = document.getElementById('llog'); if (!el) return;
+    const ids = {}; local.forEach(m => { ids[m.id] = 1; });
+    const rest = list.filter(m => !ids[m.id]);
+    el.innerHTML = (local.length ? '<div class="ltitle">這支手機</div>' + local.map(locRow).join('') : '') +
+      '<div class="ltitle">雲端（3 天內' + (LOGALL ? '，全部的人' : '') + '）</div>' + (rest.length ? rest.map(locRow).join('') : '<div class="center">沒有別的紀錄</div>');
+  } catch (e) { const el = document.getElementById('llog'); if (el) el.insertAdjacentHTML('beforeend', '<div class="center">' + (e.net ? '沒有網路，只看得到這支手機的' : esc(e.message)) + '</div>'); }
+}
+window.addEventListener('online', () => locSync());
+setInterval(() => { if (LOCM || LOCQ.some(m => !m.up || (m.st !== '已套用' && m.st !== '失敗'))) locSync(); }, 30000);
+
 /* ---------------- 開始 ---------------- */
 // 從 AIERP 點進來（網址 #sso=通行證）：雲端驗過就用 AIERP 的登入帳號直接進來，不用打密碼
 async function ssoStart(tok) {
@@ -966,7 +1181,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 f829c4e60d）
+// 離線快取：沒訊號也能打開這一頁（網站版 32d8ba4e22）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
