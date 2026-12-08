@@ -97,6 +97,9 @@ body.typing .cart{display:none!important}
 .ctot{text-align:right;font-size:18px;font-weight:700;margin-top:12px}
 .nocost .cst{display:none!important}
 /* 調庫位模式 */
+.lphoto{display:block;text-align:center;background:#e0e7ff;color:#3730a3;border-radius:10px;padding:14px;font-size:17px;font-weight:700;margin-top:10px}
+.lthumb{float:right;width:56px;height:56px;object-fit:cover;border-radius:8px;margin-left:8px}
+.lrow::after{content:"";display:block;clear:both}
 body.locm .crow, body.locm #cart, body.locm #costBtn, body.locm .cst{display:none!important}
 body.locm .item{cursor:pointer}
 .locbig{font-size:20px;font-weight:700;color:var(--pri);margin-top:4px;word-break:break-all}
@@ -462,9 +465,10 @@ function setDay(d) { DAY = d || today(); document.getElementById('day').value = 
 
 /* ---------------- 列表 ---------------- */
 function drawChips() {
-  const cs = LOCM ? [['all', '全部'], ['stock', '有庫存'], ['noloc', '沒有庫位'], ['moved', '剛調過']]
+  const cs = LOCM ? [['all', '全部'], ['stock', '有庫存'], ['noloc', '沒有庫位'], ['moved', '剛調過'], ['stopped', '停售還佔位']]
     : [['recent', '最近有賣'], ['cust', '這客戶叫過'], ['order', '這張單'], ['stock', '有庫存'], ['all', '全部']];
-  document.getElementById('chips').innerHTML = cs.filter(c => (c[0] !== 'cust' && c[0] !== 'order') || CUST)
+  document.getElementById('chips').innerHTML = (LOCM ? '<button style="background:#fef3c7;color:#92400e;font-weight:700" onclick="BATCH=null;openBatch()">🧺 一格放多個</button>' : '')
+    + cs.filter(c => (c[0] !== 'cust' && c[0] !== 'order') || CUST)
     .map(c => `<button class="${MODE === c[0] ? 'on' : ''}" onclick="MODE='${c[0]}';LIMIT=60;render()">${c[1]}</button>`).join('');
 }
 let stimer = 0;
@@ -519,7 +523,8 @@ function matches() {
   if (MODE === 'cust') arr = arr.filter(it => HIST[it.k]).sort((a, b) => HIST[b.k][0].localeCompare(HIST[a.k][0]) || HIST[b.k][3] - HIST[a.k][3]);
   else if (MODE === 'order') { const o = curOrder(); const ks = o ? o.items.map(x => x.code) : []; arr = ks.map(k => BYSKU[k]).filter(Boolean).filter(it => arr.includes(it)); }
   else if (MODE === 'stock') arr = arr.filter(it => it.oh > 0);
-  else if (MODE === 'noloc') arr = arr.filter(it => !curLoc(it.k));
+  else if (MODE === 'noloc') arr = arr.filter(it => !it.x && !curLoc(it.k)).sort((a, b) => (b.oh > 0) - (a.oh > 0));
+  else if (MODE === 'stopped') arr = arr.filter(it => it.x && curLoc(it.k));
   else if (MODE === 'moved') { const ks = {}; LOCQ.forEach(m => { ks[m.sku] = 1; }); Object.keys(LOCOVR).forEach(k => { ks[k] = 1; }); arr = arr.filter(it => ks[it.k]); }
   else if (MODE === 'recent' && !q) arr = arr.filter(it => it.d.length).sort((a, b) => b.d[0].localeCompare(a.d[0]));
   else if (MODE === 'recent') arr = arr.slice().sort((a, b) => (b.d[0] || '').localeCompare(a.d[0] || ''));
@@ -674,7 +679,7 @@ async function decodeCanvas(cv) {
 /* Google 的頁面外層不給相機權限（iframe 的 allow 沒有 camera），即時掃描開不了，
  * 所以在 Google 頁面裡按 📷 直接叫出手機相機拍照，拍完自動辨識。單獨網站版才用即時掃描。 */
 function scanSheet(live, msg) {
-  openSheet(`<h2><span>掃條碼</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
+  openSheet(`<h2><span>${BATCH ? '掃這一格的東西（' + esc(BATCH.slot) + '）' : '掃條碼'}</span><button class="ghost" onclick="closeScan()">關閉</button></h2>
     ${live ? '<div class="aim" id="aimBox"><video id="vid" playsinline muted></video></div>' : ''}
     <div id="scanMsg" class="code" style="text-align:center;margin:8px 0;font-size:14px">${msg}</div>
     ${GAS ? `<a href="${SITE_URL}" target="_blank" style="display:block;text-align:center;background:#1d4ed8;color:#fff;border-radius:10px;padding:12px;font-size:16px;margin-bottom:8px;text-decoration:none">🎥 改用網站版（對著條碼直接掃）</a>` : ''}
@@ -739,6 +744,7 @@ async function scanPhoto(inp) {
 function gotCode(code) {
   code = String(code || '').trim(); if (!code) return;
   stopCam();
+  if (BATCH) return batchCode(code);
   if (!lookupCode(code)) { closeSheet(); document.getElementById('q').value = code; MODE = 'all'; render(); toast('AIERP 找不到條碼 ' + code); }
 }
 
@@ -967,7 +973,7 @@ async function refreshOrders() {
 }
 
 function openSheet(html) { document.getElementById('panel').innerHTML = html; document.getElementById('sheet').classList.remove('hide'); document.getElementById('panel').scrollTop = 0; }
-function closeSheet() { stopCam(); document.getElementById('sheet').classList.add('hide'); render(); updateCart(); }
+function closeSheet() { stopCam(); if (typeof BATCH !== 'undefined') BATCH = null; document.getElementById('sheet').classList.add('hide'); render(); updateCart(); }
 
 /* ---------------- 📦 調庫位（2026-12-08 使用者：手機即時調庫位，跟抄貨一樣離線先存、有網路再上傳，記每次移動和經手人） ----------------
  * 每搬一次記一筆（L 開頭的本機ID）存在手機 locq，馬上在手機上改給你看；有網路就上傳，
@@ -1020,6 +1026,8 @@ const lSame = (a, b) => a.wh === b.wh && lCode(a) === lCode(b);
 const lTxt = s => s.wh + ' ' + lCode(s) + (s.note || '');
 /* 一筆搬動套在庫位文字上（跟主機一樣的算法）；不合理回 null */
 function lApply(text, mv) {
+  if (mv.act === 'clear') return '';
+  if (mv.act === 'photo') return text;
   const cur = lParse(text), slots = cur.slots.slice();
   if (mv.act === 'move' || mv.act === 'remove') {
     const f = lInput(mv.from); if (!f) return null;
@@ -1034,7 +1042,9 @@ function lApply(text, mv) {
   return lFormat(slots, cur.notes);
 }
 
-let LOCM = LS.get('locm', false), LOCQ = LS.get('locq', []), LOCOVR = LS.get('locovr', {});
+/* 單獨的庫位頁（網站 loc/，或網址加 ?loc=1）：固定在調庫位模式 */
+const LOC_ONLY = !!window.AIERP_LOC_ONLY || /[?&]loc=1/.test(location.search);
+let LOCM = LOC_ONLY || LS.get('locm', false), LOCQ = LS.get('locq', []), LOCOVR = LS.get('locovr', {});
 let LOCWH = LS.get('locwh', '總倉'), LOCSEL = null, LOCSKU = '', LOCSYNC = false;
 const snapMs = () => { const a = SNAP && (SNAP.at || ''); const t = Date.parse(String(a).replace(' ', 'T') + '+08:00'); return isNaN(t) ? 0 : t; };
 function saveLoc() { LS.set('locq', LOCQ); LS.set('locovr', LOCOVR); drawLocBtn(); }
@@ -1049,8 +1059,9 @@ function drawLocBtn() {
   const b = document.getElementById('locBtn'); if (!b) return;
   const n = LOCQ.filter(m => m.st !== '已套用' && m.st !== '失敗').length, bad = LOCQ.filter(m => m.st === '失敗').length;
   b.textContent = LOCM ? '← 回抄貨' : '📦 調庫位' + (n ? '（' + n + '）' : '');
+  b.classList.toggle('hide', LOC_ONLY);
   document.body.classList.toggle('locm', LOCM);
-  document.querySelector('header h1').textContent = LOCM ? '調庫位' + (n ? '｜' + n + ' 筆待套用' : '') + (bad ? '｜' + bad + ' 筆失敗' : '') : 'AIERP 抄貨';
+  document.querySelector('header h1').textContent = LOCM ? (LOC_ONLY ? 'AIERP 庫位' : '調庫位') + (n ? '｜' + n + ' 筆待套用' : '') + (bad ? '｜' + bad + ' 筆失敗' : '') : 'AIERP 抄貨';
 }
 function toggleLoc() { LOCM = !LOCM; LS.set('locm', LOCM); MODE = LOCM ? 'all' : 'recent'; LIMIT = 60; drawLocBtn(); render(); if (LOCM) locSync(); }
 function locCard(it) {
@@ -1059,6 +1070,7 @@ function locCard(it) {
     <div class="nm">${it.x ? '<span class="neg">[停售]</span> ' : ''}${esc(it.n)}</div>
     <div class="code">${esc(it.k)}${it.sp ? '｜' + esc(it.sp) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
     <div class="locbig">${l ? esc(l) : '<span style="color:var(--bad)">沒有庫位</span>'}${p ? ' <span class="lpend">搬動中 ' + p + '</span>' : ''}</div>
+    ${it.x && l ? '<div class="last" style="background:#fee2e2;color:#991b1b">已停售，還佔著庫位</div>' : ''}
   </div>`;
 }
 function openLoc(sku, keep) {
@@ -1068,6 +1080,8 @@ function openLoc(sku, keep) {
   const old = keep ? (document.getElementById('lcode') || {}).value || '' : '';
   openSheet(`<h2><span>${esc(it.n)}</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
     <div class="code">${esc(it.k)}${it.b ? '｜條碼 ' + esc(it.b) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
+    ${it.x && cur.slots.length + cur.notes.length ? `<div class="last" style="background:#fee2e2;color:#991b1b;font-size:16px">這個品項已停售。東西清走了就按：</div>
+      <button class="danger lgo" onclick="locClear('${esc(sku)}')">🗑 停售，清掉全部庫位</button>` : ''}
     <div class="ltitle">現在放在</div>
     ${cur.slots.length ? cur.slots.map((s, i) => `<div class="slot ${LOCSEL === i ? 'sel' : ''}"><b>${esc(s.wh)}　${esc(lCode(s) + (s.note || ''))}</b>
       <button class="pri" onclick="LOCSEL=${LOCSEL === i ? 'null' : i};openLoc('${esc(sku)}',true)">${LOCSEL === i ? '取消' : '搬走'}</button>
@@ -1078,16 +1092,18 @@ function openLoc(sku, keep) {
     <div class="whs">${L_WHS.map(w => `<button class="${LOCWH === w ? 'on' : ''}" onclick="LOCWH='${w}';LS.set('locwh',LOCWH);openLoc('${esc(sku)}',true)">${w}</button>`).join('')}</div>
     <input id="lcode" autocomplete="off" autocapitalize="characters" placeholder="例如 A1-1（A排第1格第1層）" value="${esc(old)}" onkeydown="if(event.key==='Enter')locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">
     <button class="pri lgo" onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${LOCSEL != null ? '✔ 搬過去' : '＋ 放到這一格'}</button>
+    <label class="lphoto">📷 拍照記錄放在哪（之後可以追蹤）<input type="file" accept="image/&#42;" capture="environment" style="display:none" onchange="locPhoto('${esc(sku)}',this)"></label>
     ${mine.length ? '<div class="ltitle">這個品項最近的搬動</div>' + mine.map(locRow).join('') : ''}
     <div class="row" style="margin-top:12px"><button onclick="openLocLog()">📋 調動紀錄（全部）</button></div>`);
   setTimeout(() => { const el = document.getElementById('lcode'); if (el && !keep) el.focus(); }, 80);
 }
 function locRow(m) {
   const t = new Date(m.t), tt = (t.getMonth() + 1) + '/' + t.getDate() + ' ' + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
-  const what = m.act === 'move' ? esc(m.from) + ' → ' + esc(m.to) : m.act === 'add' ? '＋ ' + esc(m.to) : '拿掉 ' + esc(m.from);
+  const what = m.act === 'move' ? esc(m.from) + ' → ' + esc(m.to) : m.act === 'add' ? '＋ ' + esc(m.to)
+    : m.act === 'clear' ? '停售清庫位（原本 ' + esc(m.from || '') + '）' : m.act === 'photo' ? '📷 拍照（' + esc(m.to || '沒有庫位') + '）' : '拿掉 ' + esc(m.from);
   const st = m.st || (m.up ? '待套用' : '還沒上傳');
   const cls = st === '已套用' ? 'ok' : st === '失敗' ? 'bad' : 'wait';
-  return `<div class="lrow"><div><b>${what}</b>　<span class="lst ${cls}">${esc(st)}</span>${st === '失敗' && m.mine ? ` <button class="ghost" style="padding:0 6px" onclick="locDrop('${esc(m.id)}')">知道了</button>` : ''}</div>
+  return `<div class="lrow">${m.thumb ? `<img class="lthumb" src="${m.thumb}" onclick="locBig('${esc(m.id)}')">` : ''}<div><b>${what}</b>　<span class="lst ${cls}">${esc(st)}</span>${st === '失敗' && m.mine ? ` <button class="ghost" style="padding:0 6px" onclick="locDrop('${esc(m.id)}')">知道了</button>` : ''}</div>
     <div class="code">${tt}｜${esc(m.by || '')}${m.sku && !m.noSku ? '｜' + esc(m.sku) + ' ' + esc(m.name || '') : ''}${m.err ? '｜<span style="color:var(--bad)">' + esc(m.err) + '</span>' : ''}</div></div>`;
 }
 function locDo(sku, act, idx) {
@@ -1109,6 +1125,85 @@ function locDo(sku, act, idx) {
   toast(act === 'move' ? '已搬：' + mv.from + ' → ' + mv.to : act === 'add' ? '已加：' + mv.to : '已拿掉：' + mv.from);
   openLoc(sku); clearTimeout(locDo.t); locDo.t = setTimeout(locSync, 1500);
 }
+function newMv(sku, act) {
+  const it = BYSKU[sku];
+  return { id: 'L' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), t: Date.now(), by: WHO.name || '', sku: sku, name: it ? it.n : '', act: act, from: '', to: '', mine: true };
+}
+function locClear(sku) {
+  const l = curLoc(sku); if (!l) return;
+  if (!confirm('確定把這個停售品項的庫位全部清掉？\n（' + l + '）')) return;
+  const mv = newMv(sku, 'clear'); mv.from = l;
+  LOCQ.push(mv); saveLoc(); toast('已清掉庫位'); openLoc(sku); setTimeout(locSync, 1500);
+}
+/* 拍照：縮成 1280 寬的 JPEG（約 100KB）先存手機，有網路才傳；小縮圖留在紀錄裡給你看 */
+function shrink(file, max, q) {
+  return new Promise((ok, bad) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url); ok(cv.toDataURL('image/jpeg', q)); };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('讀不到照片')); };
+    img.src = url;
+  });
+}
+async function locPhoto(sku, inp) {
+  const f = inp.files && inp.files[0]; inp.value = ''; if (!f) return;
+  try {
+    const big = await shrink(f, 1280, 0.6), thumb = await shrink(f, 160, 0.5);
+    const mv = newMv(sku, 'photo'); mv.to = curLoc(sku); mv.thumb = thumb; mv.ph = true;
+    PHMEM[mv.id] = big; await IDB.set('lph:' + mv.id, big);   // 手機存不進 IndexedDB（無痕模式）時至少這次開著能傳
+    LOCQ.push(mv); saveLoc(); toast('照片存好了，有網路會自動上傳'); openLoc(sku); setTimeout(locSync, 1500);
+  } catch (e) { toast('照片存不起來：' + e.message); }
+}
+async function locBig(id) {
+  const m = LOCQ.find(x => x.id === id); if (!m) return;
+  const big = (await IDB.get('lph:' + id)) || PHMEM[id];
+  openSheet(`<h2><span>${esc(m.name || m.sku)}</span><button class="ghost" onclick="openLoc('${esc(m.sku)}')">返回</button></h2>
+    <div class="code">${esc(m.to || '')}｜${esc(m.by || '')}</div><img src="${big || m.thumb}" style="width:100%;border-radius:10px;margin-top:8px">`);
+}
+
+/* 🧺 一格放多個：站在貨架前先選好這一格，再一個一個掃條碼（或打貨號），每個都加上這一格（2026-12-08 沒庫位的批量補） */
+let BATCH = null; const PHMEM = {};
+function openBatch() {
+  if (!BATCH) {
+    openSheet(`<h2><span>🧺 一格放多個</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
+      <div class="ltitle">先選這一格</div>
+      <div class="whs">${L_WHS.map(w => `<button class="${LOCWH === w ? 'on' : ''}" onclick="LOCWH='${w}';LS.set('locwh',LOCWH);BATCH=null;openBatch()">${w}</button>`).join('')}</div>
+      <input id="lcode" autocomplete="off" autocapitalize="characters" placeholder="例如 A1-1" onkeydown="if(event.key==='Enter')batchStart()">
+      <button class="pri lgo" onclick="batchStart()">開始掃這一格的東西</button>
+      <div class="code" style="margin-top:8px">掃到的品項都會「多放一格」到這裡，原本的庫位不會被拿掉。</div>`);
+    setTimeout(() => { const el = document.getElementById('lcode'); if (el) el.focus(); }, 80);
+    return;
+  }
+  openSheet(`<h2><span>🧺 ${esc(BATCH.slot)}</span><button class="ghost" onclick="BATCH=null;closeSheet()">結束</button></h2>
+    <div class="last" style="font-size:16px">現在掃的東西都會加上 <b>${esc(BATCH.slot)}</b></div>
+    <div class="qrow"><input id="bcode" type="search" placeholder="掃條碼／打貨號，按 Enter" style="font-size:20px;flex:1" onkeydown="if(event.key==='Enter'){batchCode(this.value);}">
+      <button class="add" onclick="batchCode(document.getElementById('bcode').value)">加</button></div>
+    ${GAS ? '' : '<button class="pri lgo" onclick="openScan()">📷 用相機掃</button>'}
+    <div class="ltitle">這一格已經加了 ${BATCH.done.length} 項</div>
+    ${BATCH.done.slice().reverse().map(x => `<div class="lrow"><b>${esc(x.k)}</b> ${esc(x.n)}<div class="code">${esc(x.msg)}</div></div>`).join('')}
+    <button style="width:100%;margin-top:12px" onclick="BATCH=null;openBatch()">換一格</button>`);
+  setTimeout(() => { const el = document.getElementById('bcode'); if (el) el.focus(); }, 80);
+}
+function batchStart() {
+  const t = lInput((document.getElementById('lcode') || {}).value || '', LOCWH);
+  if (!t) return toast('看不懂這個庫位，請打像 A1-1 這樣');
+  BATCH = { slot: lTxt(t), done: [] }; openBatch();
+}
+function batchCode(code) {
+  code = String(code || '').trim(); if (!code) return;
+  const c = code.toUpperCase(), hit = BYBC[c] || (BYSKU[c] ? [BYSKU[c]] : BYSKU[code] ? [BYSKU[code]] : null);
+  if (!hit) { toast('AIERP 找不到 ' + code); return openBatch(); }
+  if (hit.length > 1) { toast('這個條碼有 ' + hit.length + ' 個品項，請改打貨號'); return openBatch(); }
+  const it = hit[0], t = lInput(BATCH.slot);
+  if (lParse(curLoc(it.k)).slots.some(s => lSame(s, t))) { BATCH.done.push({ k: it.k, n: it.n, msg: '本來就在這一格' }); return openBatch(); }
+  const mv = newMv(it.k, 'add'); mv.to = BATCH.slot;
+  LOCQ.push(mv); saveLoc();
+  BATCH.done.push({ k: it.k, n: it.n, msg: '已加上（現在：' + curLoc(it.k) + '）' });
+  toast('已加：' + it.n); openBatch(); clearTimeout(batchCode.t); batchCode.t = setTimeout(locSync, 3000);
+}
+function closeScan() { if (BATCH) { stopCam(); openBatch(); } else closeSheet(); }
+
 function locDrop(id) { LOCQ = LOCQ.filter(m => m.id !== id); saveLoc(); if (LOCSKU && !document.getElementById('sheet').classList.contains('hide')) openLoc(LOCSKU); }
 /* 上傳沒傳過的 → 問這幾筆的結果＋別人（或 AIERP）最近改過的庫位 */
 async function locSync(manual) {
@@ -1117,9 +1212,14 @@ async function locSync(manual) {
   if (!ups.length && !wait.length && !LOCM) return;
   LOCSYNC = true;
   try {
-    if (ups.length) {
-      const r = (await call('syncLocMoves', { moves: ups.map(m => ({ id: m.id, t: m.t, by: m.by, sku: m.sku, name: m.name, act: m.act, from: m.from, to: m.to })), dev: deviceName() })).data;
-      r.forEach(x => { const m = LOCQ.find(y => y.id === x.id); if (m && x.st !== '沒收到') { m.up = true; m.st = x.st; } });
+    const pack = m => ({ id: m.id, t: m.t, by: m.by, sku: m.sku, name: m.name, act: m.act, from: m.from, to: m.to });
+    const got = r => r.forEach(x => { const m = LOCQ.find(y => y.id === x.id); if (m && x.st !== '沒收到') { m.up = true; m.st = x.st; } });
+    const plain = ups.filter(m => m.act !== 'photo');
+    if (plain.length) got((await call('syncLocMoves', { moves: plain.map(pack), dev: deviceName() })).data);
+    for (const m of ups.filter(x => x.act === 'photo')) {
+      const big = (await IDB.get('lph:' + m.id)) || PHMEM[m.id];
+      if (!big) { m.up = true; m.st = '失敗'; m.err = '手機上的照片不見了'; continue; }
+      got((await call('syncLocMoves', { moves: [Object.assign(pack(m), { photo: big })], dev: deviceName() })).data);
     }
     const since = Math.max(LS.get('locsince', 0), snapMs() - 60000);
     const r = (await call('locMoves', { ids: LOCQ.filter(m => m.up && m.st !== '已套用' && m.st !== '失敗').map(m => m.id), since: since })).data;
@@ -1129,6 +1229,7 @@ async function locSync(manual) {
     LS.set('locsince', top);
     // 已套用的留 2 天給你看，失敗的留到你按「知道了」；早上的品項資料已經包含的套用紀錄就不用再蓋
     const keep = Date.now() - 2 * 864e5, sm = snapMs();
+    LOCQ.filter(m => m.ph && m.st === '已套用' && (m.doneAt || m.t) <= keep).forEach(m => IDB.set('lph:' + m.id, null));
     LOCQ = LOCQ.filter(m => m.st !== '已套用' || (m.doneAt || m.t) > keep);
     Object.keys(LOCOVR).forEach(k => { if (LOCOVR[k].at <= sm) delete LOCOVR[k]; });
     saveLoc();
@@ -1181,7 +1282,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 32d8ba4e22）
+// 離線快取：沒訊號也能打開這一頁（網站版 c8ca013374）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>

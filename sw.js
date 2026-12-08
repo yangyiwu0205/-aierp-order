@@ -1,11 +1,11 @@
-/* AIERP 抄貨 離線快取（由 build-site.js 產生，版本 32d8ba4e22）
+/* AIERP 抄貨 離線快取（由 build-site.js 產生，版本 c8ca013374）
  * - 網頁本身：有網路先拿最新的，沒網路用上次存的 → 沒訊號也打得開
  * - 條碼辨識程式、圖示：存起來直接用
  * - 跟雲端要資料（script.google.com）一律不碰，資料的離線由網頁自己存
  */
 const CACHE = 'aierp-chaohuo-__VER__';
 const ZXING = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './loc/', './loc/index.html', './loc/manifest.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -30,16 +30,18 @@ self.addEventListener('fetch', e => {
   if (url.origin === location.origin) {
     if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html')) {
       // 網頁：網路優先，3 秒沒回就用存的（訊號很差時不要卡住）
+      // 抄貨（./）跟庫位（./loc/）是兩頁，各存各的
+      const key = new URL(url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname, location.origin).href;
       e.respondWith((async () => {
         const c = await caches.open(CACHE);
-        const net = fetch(req).then(r => { if (r.ok) c.put('./index.html', r.clone()); return r; });
+        const net = fetch(req).then(r => { if (r.ok) c.put(key, r.clone()); return r; });
         const slow = new Promise(ok => setTimeout(ok, 3000));
         try {
           const r = await Promise.race([net, slow.then(() => null)]);
           if (r) return r;
-          return (await c.match('./index.html')) || await net;
+          return (await c.match(key)) || await net;
         } catch (err) {
-          return (await c.match('./index.html')) || Response.error();
+          return (await c.match(key)) || Response.error();
         }
       })());
       return;
