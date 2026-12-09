@@ -102,6 +102,9 @@ body.typing .cart{display:none!important}
 .pkg{display:flex;flex-wrap:wrap;gap:6px}
 .pkg button{min-width:56px;padding:13px 10px;font-size:19px;font-weight:700}
 .pkg button.on{background:var(--pri);color:#fff}
+.pkmore{margin-top:6px;padding:8px;background:#f1f5f9;border-radius:12px}
+.pkmore button{min-width:52px;background:#fff}
+.lgo.stick{position:sticky;bottom:0;z-index:2;box-shadow:0 -6px 14px rgba(255,255,255,.95),0 4px 10px rgba(0,0,0,.18)}
 .pksel{font-size:21px;margin:12px 0 6px;color:var(--pri)}
 .lscan{width:100%;margin-top:6px;padding:13px;font-size:17px;background:#1d4ed8;color:#fff}
 .fitem{display:flex;align-items:center;gap:8px;padding:10px 6px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -1111,12 +1114,9 @@ function pkIndex(wh) {
 const pkCode = () => PK && PK.row ? PK.row + (PK.col != null ? PK.col : '') + (PK.layer != null ? '-' + PK.layer : '') : '';
 const pkText = () => PK && PK.row ? PK.wh + ' ' + pkCode() : '';
 function pkSet(k, v) {
-  if (v === '?') {
-    const a = prompt(k === 'row' ? '第幾排？（打英文字母，例如 K）' : k === 'col' ? '第幾格？（打數字）' : '第幾層？（打數字）');
-    if (a == null || !String(a).trim()) return;
-    v = k === 'row' ? lHalf(a).trim().toUpperCase().slice(0, 1) : parseInt(lHalf(a), 10);
-    if (k === 'row' ? !/^[A-Z]$/.test(v) : !(v > 0)) return toast('看不懂，請再按一次');
-  }
+  /* 「＋」不用打字（2026-12-09 優化）：展開一整排大按鈕（排 A–Z、格 1–40、層 1–8）點選，再按一次收起來 */
+  if (v === '?') { PK.more = PK.more === k ? null : k; PK.back(); return; }
+  PK.more = null;
   if (k === 'wh') { PK.wh = v; LOCWH = v; LS.set('locwh', v); PK.row = PK.col = PK.layer = null; }
   else if (k === 'row') { PK.row = PK.row === v ? null : v; PK.col = PK.layer = null; }
   else if (k === 'col') { PK.col = PK.col === v ? null : v; PK.layer = null; }
@@ -1129,11 +1129,16 @@ function pkHtml(title) {
   const rows = Object.keys(idx).concat(PK.row && !idx[PK.row] ? [PK.row] : []).sort();
   const cols = PK.row ? Object.keys(idx[PK.row] || {}).map(Number).concat(PK.col != null ? [PK.col] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
   const lays = PK.col != null ? Object.keys(((idx[PK.row] || {})[PK.col]) || {}).map(Number).concat([1, 2, 3], PK.layer != null ? [PK.layer] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
+  /* 按了「＋」：把還沒列出來的選項整排攤開 */
+  const rng = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const more = (k, have, all, lab) => PK.more !== k ? '' : `<div class="pkg pkmore">${all.filter(v => have.indexOf(v) < 0).map(v => btn(k, v, false, lab(v))).join('')}</div>`;
+  const plus = (k, t) => `<button class="${PK.more === k ? 'on' : ''}" onclick="pkSet('${k}','?')">${PK.more === k ? '收起來' : t}</button>`;
   return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
     <div class="pkl">① 倉別</div><div class="whs">${L_WHS.map(w => btn('wh', w, PK.wh === w)).join('')}</div>
-    <div class="pkl">② 排</div><div class="pkg">${rows.map(r => btn('row', r, PK.row === r, r + ' 排')).join('')}${btn('row', '?', false, '＋ 其他排')}</div>
-    ${PK.row ? `<div class="pkl">③ 格</div><div class="pkg">${cols.map(c => btn('col', c, PK.col === c)).join('')}${btn('col', '?', false, '＋')}</div>` : ''}
-    ${PK.col != null ? `<div class="pkl">④ 層</div><div class="pkg">${lays.map(l => btn('layer', l, PK.layer === l, l + ' 層')).join('')}${btn('layer', '?', false, '＋')}</div>` : ''}
+    <div class="pkl">② 排</div><div class="pkg">${rows.map(r => btn('row', r, PK.row === r, r + ' 排')).join('')}${plus('row', '＋ 其他排')}</div>
+    ${more('row', rows, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), v => v)}
+    ${PK.row ? `<div class="pkl">③ 格</div><div class="pkg">${cols.map(c => btn('col', c, PK.col === c)).join('')}${plus('col', '＋ 其他格')}</div>${more('col', cols, rng(1, 40), v => v)}` : ''}
+    ${PK.col != null ? `<div class="pkl">④ 層</div><div class="pkg">${lays.map(l => btn('layer', l, PK.layer === l, l + ' 層')).join('')}${plus('layer', '＋ 其他層')}</div>${more('layer', lays, rng(1, 8), v => v + ' 層')}` : ''}
     <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
     <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A1-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
     ${GAS ? '' : '<button class="lscan" onclick="pkScan()">📷 用相機掃庫位條碼</button>'}</div>`;
@@ -1168,12 +1173,12 @@ function openLoc(sku, keep) {
       <button class="danger lgo" onclick="locClear('${esc(sku)}')">🗑 停售，清掉全部庫位</button>` : ''}
     <div class="ltitle">現在放在</div>
     ${cur.slots.length ? cur.slots.map((s, i) => `<div class="slot ${LOCSEL === i ? 'sel' : ''}"><b>${esc(s.wh)}　${esc(lCode(s) + (s.note || ''))}</b>
-      <button class="pri" onclick="LOCSEL=${LOCSEL === i ? 'null' : i};LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">${LOCSEL === i ? '取消' : '搬走'}</button>
+      <button class="pri" onclick="LOCSEL=${LOCSEL === i ? 'null' : i};LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">${LOCSEL === i ? '不搬了' : '搬走'}</button>
       <button class="danger" onclick="locDo('${esc(sku)}','remove',${i})">拿掉</button></div>`).join('')
       : '<div class="slot"><b style="color:var(--bad)">還沒有庫位</b></div>'}
     ${cur.notes.length ? `<div class="code">備註：${esc(cur.notes.join(' '))}</div>` : ''}
     ${picking ? pkHtml(LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到哪？（倉不動就直接選排、格、層）' : '多放一格：放到哪？')
-      + `<button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${ready ? (LOCSEL != null ? '✔ 搬到 ' : '＋ 放到 ') + esc(pkText()) : '請選到「格」'}</button>
+      + `<button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${ready ? (LOCSEL != null ? '✔ 搬到 ' : '＋ 放到 ') + esc(pkText()) : '請選到「格」'}</button>
         <button style="width:100%;margin-top:6px" onclick="LOCSEL=null;LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">取消</button>`
       : `<button class="pri lgo" onclick="LOCADD=true;PK=null;openLoc('${esc(sku)}',true)">＋ 多放一格</button>`}
     <label class="lphoto">📷 拍照記錄放在哪（之後可以追蹤）<input type="file" accept="image/&#42;" capture="environment" style="display:none" onchange="locPhoto('${esc(sku)}',this)"></label>
@@ -1214,7 +1219,7 @@ function openFind(keep) {
     ${hits.slice(0, 200).map(it => `<div class="fitem ${FINDSEL[it.k] ? 'on' : ''}" onclick="if(FINDSEL['${esc(it.k)}'])delete FINDSEL['${esc(it.k)}'];else FINDSEL['${esc(it.k)}']=1;openFind(true)">
       <span class="fchk">${FINDSEL[it.k] ? '☑' : '☐'}</span><div style="flex:1"><b>${esc(it.n)}</b><div class="code">${esc(it.k)}｜${esc(curLoc(it.k))}｜庫存 ${numTxt(it.oh)}</div></div>
       <button class="ghost" onclick="event.stopPropagation();openLoc('${esc(it.k)}')">單獨調</button></div>`).join('')}
-    ${n ? `<button class="pri lgo" onclick="openMoveTo(Object.keys(FINDSEL), {wh:'${PK.wh}',row:${PK.row ? `'${PK.row}'` : 'null'},col:${PK.col == null ? 'null' : PK.col},layer:${PK.layer == null ? 'null' : PK.layer}})">把勾的 ${n} 樣搬到別的地方</button>` : ''}`);
+    ${n ? `<button class="pri lgo stick" onclick="openMoveTo(Object.keys(FINDSEL), {wh:'${PK.wh}',row:${PK.row ? `'${PK.row}'` : 'null'},col:${PK.col == null ? 'null' : PK.col},layer:${PK.layer == null ? 'null' : PK.layer}})">把勾的 ${n} 樣搬到別的地方</button>` : ''}`);
   if (scroll) document.getElementById('panel').scrollTop = scroll;
 }
 
@@ -1237,7 +1242,7 @@ function openMoveTo(skus, from, keep) {
   openSheet(`<h2><span>把 ${MOVESKUS.length} 樣搬到哪？</span><button class="ghost" onclick="closeSheet()">取消</button></h2>
     <div class="code">${MOVESKUS.slice(0, 8).map(k => esc((BYSKU[k] || {}).n || k)).join('、')}${MOVESKUS.length > 8 ? '…' : ''}</div>
     ${pkHtml('先選倉；倉不動就直接選排、格、層')}
-    <button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="moveMany('move')">${ready ? '✔ 全部搬到 ' + esc(pkText()) : '請選到「格」'}</button>
+    <button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="moveMany('move')">${ready ? '✔ 全部搬到 ' + esc(pkText()) : '請選到「格」'}</button>
     ${ready ? `<button style="width:100%;margin-top:6px;padding:14px;font-size:16px" onclick="moveMany('add')">＋ 只多放一格（原本的位置留著）</button>` : ''}
     <div class="code" style="margin-top:8px">搬：原本只有一格的直接搬過去；原本放好幾格的${MOVEFROM ? '，搬剛剛找的那一格' : '會跳過，請單獨調'}；沒庫位的直接放上去。</div>`);
   if (scroll) document.getElementById('panel').scrollTop = scroll;
@@ -1434,7 +1439,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 641609b7a2）
+// 離線快取：沒訊號也能打開這一頁（網站版 c94fefb9f7）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {});
 </script>
 </body>
