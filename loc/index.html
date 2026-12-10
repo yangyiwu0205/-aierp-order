@@ -1149,7 +1149,7 @@ function pkPick(k, v) {
   PK.back();
 }
 function pkHtml(title) {
-  /* 使用者 2026-12-10：位子用下拉選單選——先選倉，再選排、格、層（總倉只有 A–H 排） */
+  /* 使用者 2026-12-10：位子用下拉選單選——先選倉，再選排、層（總倉只有 A–H 排；12/10 使用者：不選格） */
   const idx = pkIndex(PK.wh), q = s => String(s).replace(/'/g, '');
   const btn = (k, v, on, label) => `<button class="${on ? 'on' : ''}" onclick="pkSet('${k}',${typeof v === 'number' ? v : `'${q(v)}'`})">${label == null ? v : label}</button>`;
   const MAIN = PK.wh === '總倉';
@@ -1165,8 +1165,7 @@ function pkHtml(title) {
   return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
     <div class="pkl">① 倉別</div><div class="whs">${L_WHS.map(w => btn('wh', w, PK.wh === w)).join('')}</div>
     <div class="pkl">② 排</div>${sel('row', rows, PK.row, v => v + ' 排', '請選排')}
-    ${PK.row ? `<div class="pkl">③ 格</div>${sel('col', cols, PK.col, v => v + ' 格' + (have.indexOf(v) >= 0 ? '（有放東西）' : ''), '請選格')}` : ''}
-    ${PK.col != null ? `<div class="pkl">④ 層</div>${sel('layer', lays, PK.layer, v => v + ' 層', '請選層（地面可不選）')}` : ''}
+    ${PK.row ? `<div class="pkl">③ 層</div>${sel('layer', lays, PK.layer, v => v + ' 層', '請選層')}` : ''}
     <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
     <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A1-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
     ${GAS ? '' : '<button class="lscan" onclick="pkScan()">📷 用相機掃庫位條碼</button>'}</div>`;
@@ -1198,7 +1197,7 @@ function openLoc(sku, keep) {
   const mine = LOCQ.filter(m => m.sku === sku).slice(-5).reverse();
   const picking = LOCSEL != null || LOCADD;
   if (picking && !PK) pkNew(() => openLoc(sku, true), LOCSEL != null && cur.slots[LOCSEL] ? cur.slots[LOCSEL].wh : LOCWH);
-  const ready = PK && PK.row && PK.col != null;
+  const ready = PK && PK.row && PK.layer != null;
   const scroll = keep ? document.getElementById('panel').scrollTop : 0;
   openSheet(`<h2><span>${esc(it.n)}</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
     <div class="code">${esc(it.k)}${it.b ? '｜條碼 ' + esc(it.b) : ''}｜庫存 ${numTxt(it.oh)} ${esc(it.u)}</div>
@@ -1210,8 +1209,8 @@ function openLoc(sku, keep) {
       <button class="danger" onclick="locDo('${esc(sku)}','remove',${i})">拿掉</button></div>`).join('')
       : '<div class="slot"><b style="color:var(--bad)">還沒有庫位</b></div>'}
     ${cur.notes.length ? `<div class="code">備註：${esc(cur.notes.join(' '))}</div>` : ''}
-    ${picking ? pkHtml(LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到哪？（倉不動就直接選排、格、層）' : (cur.slots.length ? '多放一格：放到哪？' : '要放到哪？'))
-      + `<button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${ready ? (LOCSEL != null ? '✔ 搬到 ' : '＋ 放到 ') + esc(pkText()) : '請選到「格」'}</button>
+    ${picking ? pkHtml(LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到哪？（倉不動就直接選排、層）' : (cur.slots.length ? '多放一格：放到哪？' : '要放到哪？'))
+      + `<button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${ready ? (LOCSEL != null ? '✔ 搬到 ' : '＋ 放到 ') + esc(pkText()) : '請選到「層」'}</button>
         <button style="width:100%;margin-top:6px" onclick="LOCSEL=null;LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">取消</button>`
       : `<button class="pri lgo" onclick="LOCADD=true;PK=null;openLoc('${esc(sku)}',true)">＋ 多放一格</button>`}
     <label class="lphoto">📷 拍照記錄放在哪（之後可以追蹤）<input type="file" accept="image/&#42;" capture="environment" style="display:none" onchange="locPhoto('${esc(sku)}',this)"></label>
@@ -1227,7 +1226,7 @@ function locDo(sku, act, idx) {
     mv.from = lTxt(s);
   } else {
     const t = lInput(pkText());
-    if (!t || PK.col == null) return toast('請先選到「格」');
+    if (!t || PK.layer == null) return toast('請先選到「層」');
     mv.to = lTxt(t);
     if (act === 'move') { const s = cur.slots[LOCSEL]; if (!s) return; mv.from = lTxt(s); if (lSame(s, t)) return toast('一樣的位置，不用搬'); }
     else if (cur.slots.some(s => lSame(s, t))) return toast('已經有這一格了');
@@ -1270,18 +1269,18 @@ function drawSelBar() {
 let MOVESKUS = [], MOVEFROM = null;
 function openMoveTo(skus, from, keep) {
   if (!keep) { MOVESKUS = skus.slice(); MOVEFROM = from; pkNew(() => openMoveTo(null, null, true), from ? from.wh : LOCWH); }
-  const ready = PK.row && PK.col != null;
+  const ready = PK.row && PK.layer != null;
   const scroll = keep ? document.getElementById('panel').scrollTop : 0;
   openSheet(`<h2><span>把 ${MOVESKUS.length} 樣搬到哪？</span><button class="ghost" onclick="closeSheet()">取消</button></h2>
     <div class="code">${MOVESKUS.slice(0, 8).map(k => esc((BYSKU[k] || {}).n || k)).join('、')}${MOVESKUS.length > 8 ? '…' : ''}</div>
-    ${pkHtml('先選倉；倉不動就直接選排、格、層')}
-    <button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="moveMany('move')">${ready ? '✔ 全部搬到 ' + esc(pkText()) : '請選到「格」'}</button>
+    ${pkHtml('先選倉；倉不動就直接選排、層')}
+    <button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="moveMany('move')">${ready ? '✔ 全部搬到 ' + esc(pkText()) : '請選到「層」'}</button>
     ${ready ? `<button style="width:100%;margin-top:6px;padding:14px;font-size:16px" onclick="moveMany('add')">＋ 只多放一格（原本的位置留著）</button>` : ''}
     <div class="code" style="margin-top:8px">搬：原本只有一格的直接搬過去；原本放好幾格的${MOVEFROM ? '，搬剛剛找的那一格' : '會跳過，請單獨調'}；沒庫位的直接放上去。</div>`);
   if (scroll) document.getElementById('panel').scrollTop = scroll;
 }
 function moveMany(act) {
-  const t = lInput(pkText()); if (!t || PK.col == null) return toast('請先選到「格」');
+  const t = lInput(pkText()); if (!t || PK.layer == null) return toast('請先選到「層」');
   const done = [], skip = [];
   const fromPk = MOVEFROM ? Object.assign({}, MOVEFROM) : null;
   const match = s => fromPk && s.wh === fromPk.wh && (!fromPk.row || s.row === fromPk.row) && (fromPk.col == null || s.col === fromPk.col) && (fromPk.layer == null || s.layer === fromPk.layer);
@@ -1355,10 +1354,10 @@ let BATCH = null; const PHMEM = {};
 function openBatch() {
   if (!BATCH) {
     if (!PK || PK.tag !== 'batch') { pkNew(() => openBatch()); PK.tag = 'batch'; }
-    const ready = PK.row && PK.col != null;
+    const ready = PK.row && PK.layer != null;
     openSheet(`<h2><span>🧺 一格放多個</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
       ${pkHtml('先選這一格')}
-      <button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="batchStart()">${ready ? '開始掃 ' + esc(pkText()) + ' 的東西' : '請選到「格」'}</button>
+      <button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="batchStart()">${ready ? '開始掃 ' + esc(pkText()) + ' 的東西' : '請選到「層」'}</button>
       <div class="code" style="margin-top:8px">掃到的品項都會「多放一格」到這裡，原本的庫位不會被拿掉。</div>`);
     return;
   }
@@ -1374,7 +1373,7 @@ function openBatch() {
 }
 function batchStart() {
   const t = lInput(pkText());
-  if (!t || PK.col == null) return toast('請先選到「格」');
+  if (!t || PK.layer == null) return toast('請先選到「層」');
   BATCH = { slot: lTxt(t), done: [] }; openBatch();
 }
 function batchCode(code) {
@@ -1472,7 +1471,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 9df6a4eb99）
+// 離線快取：沒訊號也能打開這一頁（網站版 6eae81d00e）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {});
 </script>
 </body>
