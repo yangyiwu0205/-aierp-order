@@ -101,6 +101,7 @@ body.typing .cart{display:none!important}
 .pkg{display:flex;flex-wrap:wrap;gap:6px}
 .pkg button{min-width:56px;padding:13px 10px;font-size:19px;font-weight:700}
 .pkg button.on{background:var(--pri);color:#fff}
+.pkg.ah{display:grid;grid-template-columns:repeat(8,1fr);direction:rtl;gap:4px}.pkg.ah button{min-width:0;padding:13px 0}
 .pkmore{margin-top:6px;padding:8px;background:#f1f5f9;border-radius:12px}
 .pkmore button{min-width:52px;background:#fff}
 .lgo.stick{position:sticky;bottom:0;z-index:2;box-shadow:0 -6px 14px rgba(255,255,255,.95),0 4px 10px rgba(0,0,0,.18)}
@@ -548,7 +549,22 @@ function matches() {
   else if (MODE === 'moved') { const ks = {}; LOCQ.forEach(m => { ks[m.sku] = 1; }); Object.keys(LOCOVR).forEach(k => { ks[k] = 1; }); arr = arr.filter(it => ks[it.k]); }
   else if (MODE === 'recent' && !q) arr = arr.filter(it => it.d.length).sort((a, b) => b.d[0].localeCompare(a.d[0]));
   else if (MODE === 'recent') arr = arr.slice().sort((a, b) => (b.d[0] || '').localeCompare(a.d[0] || ''));
+  /* 庫位模式（使用者 2026-12-10）：停售的不要排前面；近期有異動（剛調過庫位、最近有賣）的排前面 */
+  if (LOCM && MODE !== 'stopped') {
+    const mv = {};
+    const put = (k, t) => { const v = locStamp(t); if (v && (!mv[k] || mv[k] < v)) mv[k] = v; };
+    LOCQ.forEach(m => put(m.sku, m.t)); Object.keys(LOCOVR).forEach(k => put(k, LOCOVR[k].at));
+    const key = it => { const a = mv[it.k] || '', b = it.d[0] || ''; return a > b ? a : b; };
+    arr = arr.map((it, i) => [it, i]).sort((x, y) => (x[0].x ? 1 : 0) - (y[0].x ? 1 : 0)
+      || key(y[0]).localeCompare(key(x[0])) || x[1] - y[1]).map(z => z[0]);
+  }
   return arr;
+}
+/* 毫秒 → 跟銷售日期同格式的字串（YYYY-MM-DD HH:MM），才能放在一起比新舊 */
+function locStamp(ms) {
+  if (!ms) return '';
+  const d = new Date(Number(ms) + 8 * 3600e3);
+  return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' ');
 }
 /* 背景更新資料用這個：正在清單裡打數量／單價就等打完再重畫，不然打到一半欄位會被換掉 */
 function softRender() {
@@ -1125,7 +1141,9 @@ function pkSet(k, v) {
 function pkHtml(title) {
   const idx = pkIndex(PK.wh), q = s => String(s).replace(/'/g, '');
   const btn = (k, v, on, label) => `<button class="${on ? 'on' : ''}" onclick="pkSet('${k}',${typeof v === 'number' ? v : `'${q(v)}'`})">${label == null ? v : label}</button>`;
-  const rows = Object.keys(idx).concat(PK.row && !idx[PK.row] ? [PK.row] : []).sort();
+  /* 總倉只有 A–H 排，照現場由右到左（A 在最右邊）；外倉照原本 */
+  const MAIN = PK.wh === '總倉', AH = 'ABCDEFGH'.split('');
+  const rows = MAIN ? AH : Object.keys(idx).concat(PK.row && !idx[PK.row] ? [PK.row] : []).sort();
   const cols = PK.row ? Object.keys(idx[PK.row] || {}).map(Number).concat(PK.col != null ? [PK.col] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
   const lays = PK.col != null ? Object.keys(((idx[PK.row] || {})[PK.col]) || {}).map(Number).concat([1, 2, 3], PK.layer != null ? [PK.layer] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
   /* 按了「＋」：把還沒列出來的選項整排攤開 */
@@ -1134,8 +1152,8 @@ function pkHtml(title) {
   const plus = (k, t) => `<button class="${PK.more === k ? 'on' : ''}" onclick="pkSet('${k}','?')">${PK.more === k ? '收起來' : t}</button>`;
   return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
     <div class="pkl">① 倉別</div><div class="whs">${L_WHS.map(w => btn('wh', w, PK.wh === w)).join('')}</div>
-    <div class="pkl">② 排</div><div class="pkg">${rows.map(r => btn('row', r, PK.row === r, r + ' 排')).join('')}${plus('row', '＋ 其他排')}</div>
-    ${more('row', rows, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), v => v)}
+    <div class="pkl">② 排${MAIN ? '<span style="font-weight:400;font-size:14px">（由右到左：A 在最右邊）</span>' : ''}</div><div class="pkg${MAIN ? ' ah' : ''}">${rows.map(r => btn('row', r, PK.row === r, MAIN ? '<b style="font-size:20px">' + r + '</b>' : r + ' 排')).join('')}${MAIN ? '' : plus('row', '＋ 其他排')}</div>
+    ${MAIN ? '' : more('row', rows, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), v => v)}
     ${PK.row ? `<div class="pkl">③ 格</div><div class="pkg">${cols.map(c => btn('col', c, PK.col === c)).join('')}${plus('col', '＋ 其他格')}</div>${more('col', cols, rng(1, 40), v => v)}` : ''}
     ${PK.col != null ? `<div class="pkl">④ 層</div><div class="pkg">${lays.map(l => btn('layer', l, PK.layer === l, l + ' 層')).join('')}${plus('layer', '＋ 其他層')}</div>${more('layer', lays, rng(1, 8), v => v + ' 層')}` : ''}
     <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
@@ -1438,7 +1456,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 c94fefb9f7）
+// 離線快取：沒訊號也能打開這一頁（網站版 d003141331）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
