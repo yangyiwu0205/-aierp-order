@@ -101,6 +101,7 @@ body.typing .cart{display:none!important}
 .pkg{display:flex;flex-wrap:wrap;gap:6px}
 .pkg button{min-width:56px;padding:13px 10px;font-size:19px;font-weight:700}
 .pkg button.on{background:var(--pri);color:#fff}
+.pk select.pksel2{font-size:22px;font-weight:700;padding:12px 10px;margin-bottom:4px}
 .pkg.ah{display:grid;grid-template-columns:repeat(8,1fr);direction:rtl;gap:4px}.pkg.ah button{min-width:0;padding:13px 0}
 .pkmore{margin-top:6px;padding:8px;background:#f1f5f9;border-radius:12px}
 .pkmore button{min-width:52px;background:#fff}
@@ -1138,24 +1139,33 @@ function pkSet(k, v) {
   else PK.layer = PK.layer === v ? null : v;
   PK.back();
 }
+/* 下拉選單選的：直接設定（不像按鈕會「再按一次取消」） */
+function pkPick(k, v) {
+  const n = v === '' ? null : (k === 'row' ? v : Number(v));
+  if (k === 'row') { PK.row = n; PK.col = PK.layer = null; }
+  else if (k === 'col') { PK.col = n; PK.layer = null; }
+  else PK.layer = n;
+  PK.back();
+}
 function pkHtml(title) {
+  /* 使用者 2026-12-10：位子用下拉選單選——先選倉，再選排、格、層（總倉只有 A–H 排） */
   const idx = pkIndex(PK.wh), q = s => String(s).replace(/'/g, '');
   const btn = (k, v, on, label) => `<button class="${on ? 'on' : ''}" onclick="pkSet('${k}',${typeof v === 'number' ? v : `'${q(v)}'`})">${label == null ? v : label}</button>`;
-  /* 總倉只有 A–H 排，照現場由右到左（A 在最右邊）；外倉照原本 */
-  const MAIN = PK.wh === '總倉', AH = 'ABCDEFGH'.split('');
-  const rows = MAIN ? AH : Object.keys(idx).concat(PK.row && !idx[PK.row] ? [PK.row] : []).sort();
-  const cols = PK.row ? Object.keys(idx[PK.row] || {}).map(Number).concat(PK.col != null ? [PK.col] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
-  const lays = PK.col != null ? Object.keys(((idx[PK.row] || {})[PK.col]) || {}).map(Number).concat([1, 2, 3], PK.layer != null ? [PK.layer] : []).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b) : [];
-  /* 按了「＋」：把還沒列出來的選項整排攤開 */
+  const MAIN = PK.wh === '總倉';
   const rng = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-  const more = (k, have, all, lab) => PK.more !== k ? '' : `<div class="pkg pkmore">${all.filter(v => have.indexOf(v) < 0).map(v => btn(k, v, false, lab(v))).join('')}</div>`;
-  const plus = (k, t) => `<button class="${PK.more === k ? 'on' : ''}" onclick="pkSet('${k}','?')">${PK.more === k ? '收起來' : t}</button>`;
+  const uniq = a => a.filter((v, i) => a.indexOf(v) === i);
+  const rows = MAIN ? 'ABCDEFGH'.split('') : uniq(Object.keys(idx).sort().concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')));
+  const have = PK.row ? Object.keys(idx[PK.row] || {}).map(Number).sort((a, b) => a - b) : [];
+  const cols = uniq(have.concat(rng(1, 40)));
+  const lays = rng(1, 8);
+  const sel = (k, list, cur, lab, ph) => `<select class="pksel2" onchange="pkPick('${k}',this.value)">
+      <option value=""${cur == null ? ' selected' : ''}>${ph}</option>
+      ${list.map(v => `<option value="${v}"${cur === v ? ' selected' : ''}>${lab(v)}</option>`).join('')}</select>`;
   return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
     <div class="pkl">① 倉別</div><div class="whs">${L_WHS.map(w => btn('wh', w, PK.wh === w)).join('')}</div>
-    <div class="pkl">② 排${MAIN ? '<span style="font-weight:400;font-size:14px">（由右到左：A 在最右邊）</span>' : ''}</div><div class="pkg${MAIN ? ' ah' : ''}">${rows.map(r => btn('row', r, PK.row === r, MAIN ? '<b style="font-size:20px">' + r + '</b>' : r + ' 排')).join('')}${MAIN ? '' : plus('row', '＋ 其他排')}</div>
-    ${MAIN ? '' : more('row', rows, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), v => v)}
-    ${PK.row ? `<div class="pkl">③ 格</div><div class="pkg">${cols.map(c => btn('col', c, PK.col === c)).join('')}${plus('col', '＋ 其他格')}</div>${more('col', cols, rng(1, 40), v => v)}` : ''}
-    ${PK.col != null ? `<div class="pkl">④ 層</div><div class="pkg">${lays.map(l => btn('layer', l, PK.layer === l, l + ' 層')).join('')}${plus('layer', '＋ 其他層')}</div>${more('layer', lays, rng(1, 8), v => v + ' 層')}` : ''}
+    <div class="pkl">② 排</div>${sel('row', rows, PK.row, v => v + ' 排', '請選排')}
+    ${PK.row ? `<div class="pkl">③ 格</div>${sel('col', cols, PK.col, v => v + ' 格' + (have.indexOf(v) >= 0 ? '（有放東西）' : ''), '請選格')}` : ''}
+    ${PK.col != null ? `<div class="pkl">④ 層</div>${sel('layer', lays, PK.layer, v => v + ' 層', '請選層（地面可不選）')}` : ''}
     <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
     <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A1-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
     ${GAS ? '' : '<button class="lscan" onclick="pkScan()">📷 用相機掃庫位條碼</button>'}</div>`;
@@ -1456,7 +1466,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 d003141331）
+// 離線快取：沒訊號也能打開這一頁（網站版 9672c3ff55）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
