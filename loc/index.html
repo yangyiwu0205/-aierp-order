@@ -99,13 +99,7 @@ body.typing .cart{display:none!important}
 .nocost .cst{display:none!important}
 /* 調庫位模式 */
 .pkl{font-size:14px;color:var(--sub);margin:10px 0 4px;font-weight:700}
-.pkg{display:flex;flex-wrap:wrap;gap:6px}
-.pkg button{min-width:56px;padding:13px 10px;font-size:19px;font-weight:700}
-.pkg button.on{background:var(--pri);color:#fff}
 .pk select.pksel2{font-size:22px;font-weight:700;padding:12px 10px;margin-bottom:4px}
-.pkg.ah{display:grid;grid-template-columns:repeat(8,1fr);direction:rtl;gap:4px}.pkg.ah button{min-width:0;padding:13px 0}
-.pkmore{margin-top:6px;padding:8px;background:#f1f5f9;border-radius:12px}
-.pkmore button{min-width:52px;background:#fff}
 .lgo.stick{position:sticky;bottom:0;z-index:2;box-shadow:0 -6px 14px rgba(255,255,255,.95),0 4px 10px rgba(0,0,0,.18)}
 .pksel{font-size:21px;margin:12px 0 6px;color:var(--pri)}
 .lscan{width:100%;margin-top:6px;padding:13px;font-size:17px;background:#1d4ed8;color:#fff}
@@ -1118,7 +1112,7 @@ function locCard(it) {
  * PK = { wh, row, col, layer, back }：按一下就改一個欄位，再叫 back() 重畫叫它的那個畫面。
  * 排／格／層的按鈕從現在所有品項用過的庫位整理出來；沒有的按「＋」自己加。 */
 let PK = null, SCANCB = null, SCANBACK = null;
-function pkNew(back, wh) { PK = { wh: wh || LOCWH, row: null, col: null, layer: null, back: back }; return PK; }
+function pkNew(back, wh) { wh = wh || LOCWH; PK = { wh: wh, row: pkLastRow(wh), col: null, layer: null, back: back }; return PK; }
 function pkIndex(wh) {
   const idx = {};
   SNAP.items.forEach(it => lParse(curLoc(it.k)).slots.forEach(s => {
@@ -1131,35 +1125,28 @@ function pkIndex(wh) {
 const pkCode = () => PK && PK.row ? PK.row + (PK.col != null ? PK.col : '') + (PK.layer != null ? '-' + PK.layer : '') : '';
 const pkText = () => PK && PK.row ? PK.wh + ' ' + pkCode() : '';
 function pkSet(k, v) {
-  /* 「＋」不用打字（2026-12-09 優化）：展開一整排大按鈕（排 A–Z、格 1–40、層 1–8）點選，再按一次收起來 */
-  if (v === '?') { PK.more = PK.more === k ? null : k; PK.back(); return; }
-  PK.more = null;
-  if (k === 'wh') { PK.wh = v; LOCWH = v; LS.set('locwh', v); PK.row = PK.col = PK.layer = null; }
-  else if (k === 'row') { PK.row = PK.row === v ? null : v; PK.col = PK.layer = null; }
-  else if (k === 'col') { PK.col = PK.col === v ? null : v; PK.layer = null; }
-  else PK.layer = PK.layer === v ? null : v;
+  /* 倉別按鈕：換倉就清掉排、層（再帶這個倉上次用的排） */
+  if (k === 'wh') { PK.wh = v; LOCWH = v; LS.set('locwh', v); PK.col = PK.layer = null; PK.row = pkLastRow(v); }
   PK.back();
 }
-/* 下拉選單選的：直接設定（不像按鈕會「再按一次取消」） */
+/* 12/10 自己優化：記住每個倉上次選的排——連續上架同一排只要選層 */
+const pkLastRow = wh => { const r = LS.get('locrow_' + wh, ''); return r && (wh !== '總倉' || 'ABCDEFGH'.includes(r)) ? r : null; };
+/* 下拉選單選的：直接設定；選好排就自動打開「層」的選單 */
 function pkPick(k, v) {
   const n = v === '' ? null : (k === 'row' ? v : Number(v));
-  if (k === 'row') { PK.row = n; PK.col = PK.layer = null; }
-  else if (k === 'col') { PK.col = n; PK.layer = null; }
+  if (k === 'row') { PK.row = n; PK.col = PK.layer = null; if (n) LS.set('locrow_' + PK.wh, n); }
   else PK.layer = n;
   PK.back();
+  if (k === 'row' && n) setTimeout(() => { const el = document.getElementById('pklay'); if (!el) return; try { el.focus(); if (el.showPicker) el.showPicker(); } catch (e) {} }, 60);
 }
 function pkHtml(title) {
   /* 使用者 2026-12-10：位子用下拉選單選——先選倉，再選排、層（總倉只有 A–H 排；12/10 使用者：不選格） */
-  const idx = pkIndex(PK.wh), q = s => String(s).replace(/'/g, '');
-  const btn = (k, v, on, label) => `<button class="${on ? 'on' : ''}" onclick="pkSet('${k}',${typeof v === 'number' ? v : `'${q(v)}'`})">${label == null ? v : label}</button>`;
-  const MAIN = PK.wh === '總倉';
-  const rng = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
-  const uniq = a => a.filter((v, i) => a.indexOf(v) === i);
-  const rows = MAIN ? 'ABCDEFGH'.split('') : uniq(Object.keys(idx).sort().concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')));
-  const have = PK.row ? Object.keys(idx[PK.row] || {}).map(Number).sort((a, b) => a - b) : [];
-  const cols = uniq(have.concat(rng(1, 40)));
-  const lays = rng(1, 8);
-  const sel = (k, list, cur, lab, ph) => `<select class="pksel2" onchange="pkPick('${k}',this.value)">
+  const q = s => String(s).replace(/'/g, '');
+  const btn = (k, v, on) => `<button class="${on ? 'on' : ''}" onclick="pkSet('${k}','${q(v)}')">${v}</button>`;
+  const rows = PK.wh === '總倉' ? 'ABCDEFGH'.split('')
+    : Object.keys(pkIndex(PK.wh)).concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')).filter((v, i, a) => a.indexOf(v) === i).sort();
+  const lays = [1, 2, 3, 4, 5, 6, 7, 8];
+  const sel = (k, list, cur, lab, ph) => `<select class="pksel2" id="pk${k.slice(0, 3)}" onchange="pkPick('${k}',this.value)">
       <option value=""${cur == null ? ' selected' : ''}>${ph}</option>
       ${list.map(v => `<option value="${v}"${cur === v ? ' selected' : ''}>${lab(v)}</option>`).join('')}</select>`;
   return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
@@ -1167,7 +1154,7 @@ function pkHtml(title) {
     <div class="pkl">② 排</div>${sel('row', rows, PK.row, v => v + ' 排', '請選排')}
     ${PK.row ? `<div class="pkl">③ 層</div>${sel('layer', lays, PK.layer, v => v + ' 層', '請選層')}` : ''}
     <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
-    <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A1-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
+    <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
     ${GAS ? '' : '<button class="lscan" onclick="pkScan()">📷 用相機掃庫位條碼</button>'}</div>`;
 }
 function pkFrom(code) {
@@ -1471,7 +1458,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 6eae81d00e）
+// 離線快取：沒訊號也能打開這一頁（網站版 44a782e965）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { scope: '../' }).catch(() => {});
 </script>
 </body>
