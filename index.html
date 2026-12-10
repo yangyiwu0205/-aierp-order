@@ -1188,8 +1188,13 @@ const pkMatch = s => s.wh === PK.wh && (!PK.row || s.row === PK.row) && (PK.col 
 let LOCADD = false;
 function openLoc(sku, keep) {
   const it = BYSKU[sku]; if (!it) return toast('AIERP 沒有這個品項：' + sku);
-  if (sku !== LOCSKU || !keep) { LOCSEL = null; LOCADD = false; LOCSKU = sku; PK = null; }
-  const cur = lParse(curLoc(sku)), mine = LOCQ.filter(m => m.sku === sku).slice(-5).reverse();
+  const cur = lParse(curLoc(sku));
+  if (sku !== LOCSKU || !keep) {
+    LOCSEL = null; LOCADD = false; LOCSKU = sku; PK = null;
+    /* 使用者 2026-12-10：點進來就直接選要搬到哪——沒庫位＝直接選放哪；只放一格＝直接選搬到哪；好幾格才先點要搬哪一格 */
+    if (!it.x) { if (!cur.slots.length) LOCADD = true; else if (cur.slots.length === 1) LOCSEL = 0; }
+  }
+  const mine = LOCQ.filter(m => m.sku === sku).slice(-5).reverse();
   const picking = LOCSEL != null || LOCADD;
   if (picking && !PK) pkNew(() => openLoc(sku, true), LOCSEL != null && cur.slots[LOCSEL] ? cur.slots[LOCSEL].wh : LOCWH);
   const ready = PK && PK.row && PK.col != null;
@@ -1204,7 +1209,7 @@ function openLoc(sku, keep) {
       <button class="danger" onclick="locDo('${esc(sku)}','remove',${i})">拿掉</button></div>`).join('')
       : '<div class="slot"><b style="color:var(--bad)">還沒有庫位</b></div>'}
     ${cur.notes.length ? `<div class="code">備註：${esc(cur.notes.join(' '))}</div>` : ''}
-    ${picking ? pkHtml(LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到哪？（倉不動就直接選排、格、層）' : '多放一格：放到哪？')
+    ${picking ? pkHtml(LOCSEL != null && cur.slots[LOCSEL] ? '把 <b>' + esc(lTxt(cur.slots[LOCSEL])) + '</b> 搬到哪？（倉不動就直接選排、格、層）' : (cur.slots.length ? '多放一格：放到哪？' : '要放到哪？'))
       + `<button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="locDo('${esc(sku)}','${LOCSEL != null ? 'move' : 'add'}')">${ready ? (LOCSEL != null ? '✔ 搬到 ' : '＋ 放到 ') + esc(pkText()) : '請選到「格」'}</button>
         <button style="width:100%;margin-top:6px" onclick="LOCSEL=null;LOCADD=false;PK=null;openLoc('${esc(sku)}',true)">取消</button>`
       : `<button class="pri lgo" onclick="LOCADD=true;PK=null;openLoc('${esc(sku)}',true)">＋ 多放一格</button>`}
@@ -1228,7 +1233,7 @@ function locDo(sku, act, idx) {
   }
   LOCQ.push(mv); LOCSEL = null; LOCADD = false; PK = null; saveLoc();
   toast(act === 'move' ? '已搬：' + mv.from + ' → ' + mv.to : act === 'add' ? '已加：' + mv.to : '已拿掉：' + mv.from);
-  openLoc(sku); clearTimeout(locDo.t); locDo.t = setTimeout(locSync, 1500);
+  openLoc(sku, true); clearTimeout(locDo.t); locDo.t = setTimeout(locSync, 1500);
 }
 
 /* ---------------- 📍 照庫位找：品名不知道也沒關係，選倉／排／格／層，看那裡放了什麼，可以勾好幾樣一起搬 ---------------- */
@@ -1466,7 +1471,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 9672c3ff55）
+// 離線快取：沒訊號也能打開這一頁（網站版 9df6a4eb99）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
