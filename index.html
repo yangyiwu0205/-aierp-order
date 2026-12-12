@@ -1136,7 +1136,7 @@ function pkPick(k, v) {
   if (k === 'row') { PK.row = n; PK.col = PK.layer = null; if (n) LS.set('locrow_' + PK.wh, n); }
   else PK.layer = n;
   PK.back();
-  if (k === 'row' && n) setTimeout(() => { const el = document.getElementById('pklay'); if (!el) return; try { el.focus(); if (el.showPicker) el.showPicker(); } catch (e) {} }, 60);
+  if (k === 'row' && n && PK.tag !== 'find') setTimeout(() => { const el = document.getElementById('pklay'); if (!el) return; try { el.focus(); if (el.showPicker) el.showPicker(); } catch (e) {} }, 60);
 }
 function pkHtml(title) {
   /* 使用者 2026-12-10：位子用下拉選單選——先選倉，再選排、層（總倉只有 A–H 排；12/10 使用者：不選格） */
@@ -1151,7 +1151,7 @@ function pkHtml(title) {
   return `<div class="pk">${title ? `<div class="ltitle" style="font-size:16px">${title}</div>` : ''}
     <div class="pkl">① 倉別</div><div class="whs">${L_WHS.map(w => btn('wh', w, PK.wh === w)).join('')}</div>
     <div class="pkl">② 排</div>${sel('row', rows, PK.row, v => v + ' 排', '請選排')}
-    ${PK.row ? `<div class="pkl">③ 層</div>${sel('layer', lays, PK.layer, v => v + ' 層', '請選層')}` : ''}
+    ${PK.row ? `<div class="pkl">③ 層</div>${sel('layer', lays, PK.layer, v => v + ' 層', PK.tag === 'find' ? '整排（每一層都看）' : '請選層')}` : ''}
     <div class="pksel">${PK.row ? '選好的：<b>' + esc(pkText()) + '</b>' : '<span style="color:var(--sub)">還沒選</span>'}</div>
     <div class="qrow"><input id="pkin" autocomplete="off" autocapitalize="characters" placeholder="或掃庫位條碼／打 A-1" onkeydown="if(event.key==='Enter')pkType()"><button class="add" onclick="pkType()">好</button></div>
     ${GAS ? '' : '<button class="lscan" onclick="pkScan()">📷 用相機掃庫位條碼</button>'}</div>`;
@@ -1225,7 +1225,7 @@ function locDo(sku, act, idx) {
 /* ---------------- 📍 照庫位找：品名不知道也沒關係，選倉／排／格／層，看那裡放了什麼，可以勾好幾樣一起搬 ---------------- */
 let FINDSEL = {}, FINDHITS = [];
 function openFind(keep) {
-  if (!keep || !PK) { pkNew(() => openFind(true)); FINDSEL = {}; }
+  if (!keep || !PK) { pkNew(() => openFind(true)).tag = 'find'; FINDSEL = {}; }
   const scroll = keep ? document.getElementById('panel').scrollTop : 0;
   const hits = PK.row ? SNAP.items.filter(it => lParse(curLoc(it.k)).slots.some(pkMatch)) : [];
   FINDHITS = hits.map(it => it.k);
@@ -1343,7 +1343,7 @@ function openBatch() {
     const ready = PK.row && PK.layer != null;
     openSheet(`<h2><span>🧺 一格放多個</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
       ${pkHtml('先選這一格')}
-      <button class="pri lgo" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="batchStart()">${ready ? '開始掃 ' + esc(pkText()) + ' 的東西' : '請選到「層」'}</button>
+      <button class="pri lgo${ready ? ' stick' : ''}" ${ready ? '' : 'disabled style="opacity:.45"'} onclick="batchStart()">${ready ? '開始掃 ' + esc(pkText()) + ' 的東西' : '請選到「層」'}</button>
       <div class="code" style="margin-top:8px">掃到的品項都會「多放一格」到這裡，原本的庫位不會被拿掉。</div>`);
     return;
   }
@@ -1457,7 +1457,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 44a782e965）
+// 離線快取：沒訊號也能打開這一頁（網站版 7e492c56c0）
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
