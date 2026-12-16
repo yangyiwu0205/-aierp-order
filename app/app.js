@@ -1,0 +1,397 @@
+/**
+ * 景麒查貨 —— 公司員工手機（安卓 APP、iPhone 加到主畫面共用這一份）
+ * 只有兩件事：查庫存（照片、貨號、條碼）、看新品。
+ * 資料由雲端 sales-quote/App.gs 給；看不看得到成本是雲端決定的，這裡只是有給才顯示。
+ */
+(() => {
+  const API = window.APP_API || 'https://script.google.com/macros/s/AKfycbxbcwAR4-lWp-8ybzAAev1yzBTmz-6ITqWSoGP5blVMvHoOCl5OUgPzF6Aaq03b651E/exec';
+  const APK = 'jingqi-app.apk';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = (v) => (v == null ? '—' : Number(v).toLocaleString('zh-TW', { maximumFractionDigits: 2 }));
+  const LS = {
+    get: (k) => { try { return JSON.parse(localStorage.getItem('jq_' + k)); } catch { return null; } },
+    set: (k, v) => localStorage.setItem('jq_' + k, JSON.stringify(v)),
+    del: (k) => localStorage.removeItem('jq_' + k),
+  };
+  const native = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins.StaffNative : null;
+  const ua = navigator.userAgent;
+  const IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const ANDROID = /Android/.test(ua);
+  const INSTALLED = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const S = { tab: 'find', q: '', snap: null, news: null, show: 30, at: 0, moved: false };
+
+  let toastT;
+  const say = (t) => {
+    const e = $('#toast');
+    e.textContent = t; e.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 3500);
+  };
+
+  // --- 手機裡存的資料（沒網路也能查上次的庫存；照片看過就不用再下載） ---
+  const dbp = new Promise((ok) => {
+    const r = indexedDB.open('jingqi', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => ok(null);
+  });
+  const kv = async (mode, fn) => {
+    const d = await dbp;
+    if (!d) return null;
+    return new Promise((ok) => {
+      const t = d.transaction('kv', mode), q = fn(t.objectStore('kv'));
+      t.oncomplete = () => ok(q?.result ?? null);
+      t.onerror = t.onabort = () => ok(null);
+    });
+  };
+  const kget = (k) => kv('readonly', (s) => s.get(k));
+  const kset = (k, v) => kv('readwrite', (s) => s.put(v, k));
+  const kclear = () => kv('readwrite', (s) => s.clear());
+
+  // 登出或被停用：手機裡存的庫存、新品也清掉
+  async function wipe() {
+    ['tok', 'me', 'seen', 'asked'].forEach(LS.del);
+    S.snap = null; S.news = null;
+    await kclear();
+    native?.clear?.();
+  }
+
+  async function call(a, arg = {}) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 45000);
+    let j;
+    try {
+      // text/plain：Google 不收預檢請求
+      const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ page: 'app', a, tok: LS.get('tok') || '', ...arg }), signal: ac.signal });
+      j = await r.json();
+    } catch { throw new Error('連不上網路，請稍後再試'); } finally { clearTimeout(t); }
+    if (j.ok) return j.data ?? true;
+    if (j.err === 'OUT' && LS.get('tok')) { await wipe(); join(j.msg); }
+    throw new Error(j.msg || j.err || '出了點問題，請再試一次');
+  }
+
+  // --- 安裝／開通 ---
+  const shell = (html) => { $('#app').innerHTML = `<header><div class="bar"><b>景麒查貨</b></div></header><main>${html}</main>`; };
+
+  function install() {
+    const inLine = /Line\//.test(ua);
+    if (IOS) {
+      const safari = /Safari/.test(ua) && !/CriOS|FxiOS/.test(ua) && !inLine;
+      return shell(`<div class="card"><h2>iPhone 安裝方法</h2>
+        ${safari ? '' : '<div class="msg">請先用 <b>Safari</b> 打開這個網址，再照下面做。</div>'}
+        <ol><li>按 Safari 的<b>分享</b>按鈕（方框加往上的箭頭）</li><li>往下找到<b>加入主畫面</b>，再按右上角<b>加入</b></li>
+        <li>回到手機桌面，打開<b>景麒查貨</b></li><li>輸入公司給你的開通碼</li></ol></div>`);
+    }
+    shell(`<div class="card"><h2>安卓手機安裝方法</h2>
+      ${inLine ? '<div class="msg">在 LINE 裡不能下載。請按右上角的選單，選「用其他瀏覽器開啟」。</div>' : ''}
+      <a href="${APK}" download><button class="pri w">下載 APP</button></a>
+      <ol><li>下載完按<b>開啟</b></li><li>如果手機問能不能安裝，選<b>允許</b></li><li>打開<b>景麒查貨</b>，輸入公司給你的開通碼</li></ol></div>`);
+  }
+
+  function join(msg) {
+    shell(`${msg ? `<div class="msg bad">${esc(msg)}</div>` : ''}<div class="card"><h2>第一次使用</h2>
+      <div>請輸入公司給你的 8 位數開通碼，只要輸入這一次。</div>
+      <input class="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" aria-label="開通碼">
+      <div id="jm"></div><button class="pri w" id="go">開始使用</button></div>`);
+    const bad = (t) => { $('#jm').innerHTML = `<div class="msg bad">${esc(t)}</div>`; };
+    const go = async () => {
+      const code = $('#code').value.replace(/\D/g, ''), b = $('#go');
+      if (code.length !== 8) return bad('開通碼是 8 個數字');
+      b.disabled = true; b.textContent = '確認中…';
+      try {
+        const d = await call('join', { code, ua: native ? '安卓 APP' : IOS ? 'iPhone' : ANDROID ? '安卓網頁' : '電腦' });
+        LS.set('tok', d.tok); LS.set('me', { name: d.name, cost: d.cost, vapid: d.vapid });
+        start();
+      } catch (e) { bad(e.message); b.disabled = false; b.textContent = '開始使用'; }
+    };
+    $('#go').onclick = go;
+    $('#code').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  }
+
+  // --- 畫面 ---
+  const go = (h) => { location.hash = h; };
+  const back = () => { if (S.moved) history.back(); else go('find'); };
+  const when = (s) => String(s || '').replace(/^\d{4}-0?(\d+)-0?(\d+)[ T](\d+:\d+).*$/, '$1/$2 $3');
+  const asof = () => `<div class="k mid">庫存是 ${esc(when(S.snap.at))} 的</div>`;
+  const row = (l, v) => (v ? `<div class="row"><span>${l}</span><b>${esc(v)}</b></div>` : '');
+  const pic = (k, h, cls = 'ph') => (h ? `<div class="${cls}" data-pic="${esc(k)}" data-h="${esc(h)}">…</div>` : `<div class="${cls}">沒有照片</div>`);
+  const unseen = () => (S.news?.list ?? []).filter((x) => x.t > (LS.get('seen') || 0)).length;
+
+  function frame() {
+    const n = unseen(), find = S.tab === 'find';
+    $('#app').innerHTML = `<header><div class="bar"><b>景麒查貨</b><button id="set">設定</button></div>
+      ${find ? `<form class="find" id="ff"><input id="q" type="search" enterkeyhint="search" placeholder="貨號、品名、條碼" value="${esc(S.q)}" autocomplete="off" aria-label="貨號、品名、條碼"><button type="button" id="cam">掃條碼</button></form>` : ''}</header>
+      <main id="m"></main>
+      <nav><button data-t="find" class="${find ? 'on' : ''}">查庫存</button>
+        <button data-t="news" class="${S.tab === 'news' ? 'on' : ''}">新品${n ? `<span class="dot">${n}</span>` : ''}</button></nav>`;
+    $$('nav [data-t]').forEach((b) => { b.onclick = () => go(b.dataset.t); });
+    $('#set').onclick = () => go('set');
+    if (S.tab === 'news') return news();
+    if (S.tab === 'set') return settings();
+    const q = $('#q');
+    let t;
+    const run = () => { S.q = q.value; S.show = 30; list(); };
+    q.oninput = () => { clearTimeout(t); t = setTimeout(run, 200); };
+    $('#ff').onsubmit = (e) => { e.preventDefault(); clearTimeout(t); run(); q.blur(); };
+    $('#cam').onclick = scan;
+    list();
+  }
+
+  const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
+  const index = new WeakMap();              // 搜尋用的小寫文字，不存進手機
+  function match() {
+    const q = norm(S.q).trim();
+    if (!q || !S.snap) return [];
+    const words = q.split(/\s+/), hit = [];
+    for (const p of S.snap.items) {
+      let x = index.get(p);
+      if (!x) index.set(p, x = { k: norm(p.k), b: norm(p.b), all: [p.k, p.n, p.b, p.s].map(norm).join(' ') });
+      if (!words.every((w) => x.all.includes(w))) continue;
+      const rank = x.k === q || x.b === q ? 0 : x.k.startsWith(q) ? 1 : x.b.startsWith(q) ? 2 : 3;
+      hit.push([rank, p.q > 0 ? 0 : 1, p]);
+    }
+    return hit.sort((a, b) => a[0] - b[0] || a[1] - b[1] || (a[2].k < b[2].k ? -1 : 1)).map((h) => h[2]);
+  }
+
+  function list() {
+    const m = $('#m');
+    if (!m) return;
+    if (!S.snap) { m.innerHTML = '<div class="empty">正在下載庫存…</div>'; return; }
+    if (!S.q.trim()) { m.innerHTML = `<div class="empty">打貨號或品名，<br>或按「掃條碼」</div>${asof()}`; return; }
+    const r = match();
+    if (!r.length) { m.innerHTML = `<div class="empty">找不到「${esc(S.q)}」<br>請少打幾個字再試</div>${asof()}`; return; }
+    m.innerHTML = r.slice(0, S.show).map((p) => `<button class="it" data-k="${esc(p.k)}">${pic(p.k, p.p)}
+        <div class="t"><div class="n">${esc(p.n)}</div><div class="k">${esc(p.k)}${p.x ? '・停售' : ''}</div>${p.b ? `<div class="k">${esc(p.b)}</div>` : ''}</div>
+        <div class="q ${p.q > 0 ? '' : 'no'}"><b>${num(p.q)}</b>${esc(p.u || '')}</div></button>`).join('')
+      + (r.length > S.show ? `<button class="w" id="more">再看更多（共 ${r.length} 個）</button>` : '') + asof();
+    $$('.it', m).forEach((b) => { b.onclick = () => go('p=' + encodeURIComponent(b.dataset.k)); });
+    if ($('#more')) $('#more').onclick = () => { S.show += 30; list(); };
+    pics();
+  }
+
+  function detail(k) {
+    const p = S.snap?.items.find((x) => x.k === k);
+    S.tab = 'find'; frame(); $('.find').hidden = true;
+    $('#m').innerHTML = `<button class="bk">← 回上一頁</button>${p ? `<div class="card">${pic(p.k, p.p, 'big')}<h2>${esc(p.n)}</h2>
+      <div class="row"><span>庫存</span><b class="stock ${p.q > 0 ? '' : 'no'}">${num(p.q)} ${esc(p.u || '')}</b></div>
+      ${row('貨號', p.k)}${row('條碼', p.b)}${row('規格', p.s)}${p.x ? row('狀態', '停售') : ''}</div>${asof()}` : '<div class="empty">找不到這個商品</div>'}`;
+    $('.bk').onclick = back;
+    scrollTo(0, 0); pics();
+  }
+
+  function news() {
+    const m = $('#m'), seen = LS.get('seen') || 0, l = S.news?.list;
+    if (!l) { m.innerHTML = '<div class="empty">正在下載新品…</div>'; return; }
+    if (!l.length) { m.innerHTML = '<div class="empty">目前沒有新品</div>'; return; }
+    m.innerHTML = l.map((x) => `<div class="card">${pic('N:' + x.id, x.p, 'big')}<h2>${x.t > seen ? '<span class="new">新</span>' : ''}${esc(x.title)}</h2>
+      <div class="pay">${S.news.cost ? `<div>成本<b>$${num(x.cost)}</b></div>` : ''}<div>廠商售價<b>$${num(x.price)}</b></div></div>
+      ${row('貨號', x.sku)}${row('規格', x.spec)}${row('廠商', x.vendor)}${row('說明', x.note)}
+      <div class="k">${new Date(x.t).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })} 發佈</div></div>`).join('');
+    pics();
+    const t = Math.max(...l.map((x) => x.t));
+    if (t > seen) { LS.set('seen', t); native?.seen?.({ t }); $('.dot')?.remove(); }
+  }
+
+  // --- 照片：捲到才抓，一次抓一批縮圖；大張的先顯示縮圖再換清楚的 ---
+  const mem = new Map();
+  const jpg = (d) => 'data:image/jpeg;base64,' + d;
+  function put(el, src) {
+    const i = new Image();
+    i.className = el.className; i.alt = ''; i.src = src;
+    i.dataset.pic = el.dataset.pic; i.dataset.h = el.dataset.h;
+    el.replaceWith(i);
+    if (i.classList.contains('big')) full(i);
+  }
+  const boxes = (k) => $$('div[data-pic]').filter((x) => x.dataset.pic === k);
+  let io, picT;
+  const want = new Set();
+  function pics() {
+    io?.disconnect();
+    io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); one(e.target); } }), { rootMargin: '500px' });
+    $$('div[data-pic]').forEach((e) => io.observe(e));
+  }
+  async function one(el) {
+    const { pic: k, h } = el.dataset;
+    const hit = mem.get(h) || await kget('t:' + h);
+    if (hit) { mem.set(h, hit); if (el.isConnected) put(el, hit); return; }
+    want.add(k);
+    clearTimeout(picT); picT = setTimeout(fetchPics, 120);
+  }
+  async function fetchPics() {
+    const ks = [...want].slice(0, 20);
+    if (!ks.length) return;
+    ks.forEach((k) => want.delete(k));
+    try {
+      const r = await call('thumbs', { ks });
+      for (const k of ks) {
+        const g = r[k];
+        if (g) { mem.set(g.h, jpg(g.d)); kset('t:' + g.h, jpg(g.d)); }
+        boxes(k).forEach((el) => { if (g) put(el, jpg(g.d)); else el.textContent = '沒有照片'; });
+      }
+    } catch { ks.flatMap(boxes).forEach((x) => { x.textContent = '照片沒載到'; }); }
+    if (want.size) fetchPics();
+  }
+  async function full(img) {
+    const { pic: k, h } = img.dataset;
+    let d = await kget('f:' + h);
+    if (!d) {
+      try { const r = await call('photo', { k }); if (r.d) { d = jpg(r.d); kset('f:' + r.h, d); } } catch { /* 先看縮圖 */ }
+    }
+    if (d) img.src = d;
+  }
+
+  // --- 掃條碼 ---
+  let zx;
+  const loadZX = () => (zx ??= new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = 'zxing.min.js'; s.onload = ok;
+    s.onerror = () => { zx = null; bad(new Error('掃描程式沒載到，請再試一次')); };
+    document.head.append(s);
+  }));
+  const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf'];
+  /** 回一個 (video) => 條碼或 null */
+  async function reader() {
+    try {
+      if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('ean_13')) {
+        const bd = new BarcodeDetector({ formats: FORMATS });
+        return async (v) => (await bd.detect(v))[0]?.rawValue ?? null;
+      }
+    } catch { /* 用 ZXing */ }
+    await loadZX();
+    const Z = window.ZXing, rd = new Z.MultiFormatReader();
+    rd.setHints(new Map([[Z.DecodeHintType.POSSIBLE_FORMATS, FORMATS.map((f) => Z.BarcodeFormat[f.toUpperCase()])], [Z.DecodeHintType.TRY_HARDER, true]]));
+    const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+    return async (v) => {
+      cv.width = v.videoWidth; cv.height = Math.round(v.videoHeight / 2);
+      g.drawImage(v, 0, -v.videoHeight / 5);          // 只看紅線附近那一段
+      return rd.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)))).getText();
+    };
+  }
+  async function scan() {
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } } }); }
+    catch (e) { return say(e.name === 'NotAllowedError' ? '請到手機設定，允許「景麒查貨」使用相機' : '相機打不開，請關掉其他用相機的程式再試'); }
+    const box = document.createElement('div');
+    box.id = 'scan';
+    box.innerHTML = '<video playsinline muted autoplay></video><div class="line"></div><p>把條碼對準紅線</p><button>取消</button>';
+    document.body.append(box);
+    let on = true;
+    const stop = () => { on = false; stream.getTracks().forEach((t) => t.stop()); box.remove(); };
+    $('button', box).onclick = stop;
+    addEventListener('hashchange', stop, { once: true });
+    const v = $('video', box);
+    v.srcObject = stream;
+    let read;
+    try { await v.play(); read = await reader(); } catch (e) { stop(); return say(e.message); }
+    while (on) {
+      await new Promise((r) => setTimeout(r, 130));
+      if (!on || !v.videoWidth) continue;
+      let c = null;
+      try { c = await read(v); } catch { /* 這一格沒有條碼 */ }
+      if (!c || !on) continue;
+      stop(); navigator.vibrate?.(60);
+      S.q = c; S.show = 30; frame();
+      const r = match();
+      if (r.length === 1) go('p=' + encodeURIComponent(r[0].k));
+    }
+  }
+
+  // --- 通知：安卓 APP 由手機背景問雲端；iPhone 用網頁推播 ---
+  const un64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const canPush = () => !native && 'serviceWorker' in navigator && 'PushManager' in window;
+  async function pushState() {
+    if (native) return (await native.status()).on;
+    if (!canPush() || Notification.permission !== 'granted') return false;
+    return !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription());
+  }
+  async function pushOn() {
+    const DENY = '請到手機設定，允許「景麒查貨」的通知';
+    if (native) {
+      const r = await native.enable({ url: API, tok: LS.get('tok'), seen: LS.get('seen') || Date.now() });
+      if (!r.on) throw new Error(DENY);
+      return;
+    }
+    if (!canPush()) throw new Error(IOS ? 'iPhone 要更新到 iOS 16.4 以上才有通知' : '這個瀏覽器不支援通知');
+    if (await Notification.requestPermission() !== 'granted') throw new Error(DENY);
+    const vapid = LS.get('me')?.vapid;
+    if (!vapid) throw new Error('公司主機還沒設定好通知，請晚點再試');
+    const pm = (await navigator.serviceWorker.ready).pushManager;
+    let s = await pm.getSubscription();
+    if (s && LS.get('vapid') !== vapid) { await s.unsubscribe(); s = null; }      // 公司換了主機：重新登記
+    s ??= await pm.subscribe({ userVisibleOnly: true, applicationServerKey: un64(vapid) });
+    await call('sub', { sub: s.toJSON() });
+    LS.set('vapid', vapid);
+  }
+
+  async function settings() {
+    const me = LS.get('me') || {}, on = await pushState().catch(() => false);
+    if (S.tab !== 'set') return;
+    $('#m').innerHTML = `<button class="bk">← 回上一頁</button>
+      <div class="card"><h2>${esc(me.name || '')}</h2>
+        <div class="row"><span>新品通知</span><b>${on ? '已打開' : '沒打開'}</b></div>
+        ${on ? '' : '<button class="pri w" id="pn">打開新品通知</button>'}</div>
+      <div class="card"><div class="row" style="border:0"><span>庫存時間</span><b>${esc(when(S.snap?.at))}</b></div>
+        <button class="w" id="rf">重新抓最新資料</button></div>
+      <button class="w" id="lo">登出這支手機</button>`;
+    $('.bk').onclick = back;
+    if ($('#pn')) $('#pn').onclick = async () => { try { await pushOn(); say('新品通知已打開'); settings(); } catch (e) { say(e.message); } };
+    $('#rf').onclick = async (e) => {
+      e.target.disabled = true; e.target.textContent = '抓資料中…';
+      try { await refresh(true); say('已經是最新的'); } catch (x) { say(x.message); }
+      if (S.tab === 'set' && LS.get('tok')) settings();
+    };
+    $('#lo').onclick = async () => {
+      if (!confirm('登出後要公司給新的開通碼才能再用，確定登出？')) return;
+      try { await call('leave'); } catch { /* 沒網路也讓他登出 */ }
+      await wipe(); go(''); join();
+    };
+  }
+
+  // --- 資料更新：打開、切回來（超過 5 分鐘）時抓 ---
+  let running = null;
+  function refresh(force) {
+    if (running) return running;
+    if (!force && Date.now() - S.at < 5 * 60e3) return Promise.resolve();
+    running = (async () => {
+      try {
+        const [me, sn, nw] = await Promise.all([call('me'), call('snap', { ver: S.snap?.ver || '' }), call('news')]);
+        LS.set('me', me);
+        if (!sn.same) { S.snap = sn; kset('snap', sn); }
+        S.news = nw; kset('news', nw); S.at = Date.now();
+        if (location.hash.startsWith('#p=') || S.tab === 'set') return;       // 正在看商品：不要重畫
+        if (document.activeElement?.id === 'q') list(); else frame();
+      } finally { running = null; }
+    })();
+    return running;
+  }
+  function route() {
+    if (!LS.get('tok')) return;
+    const h = location.hash.slice(1);
+    if (h.startsWith('p=')) return detail(decodeURIComponent(h.slice(2)));
+    S.tab = h === 'news' || h === 'set' ? h : 'find';
+    frame(); scrollTo(0, 0);
+  }
+  const fromNotice = () => native?.launch?.().then((r) => { if (r.news) go('news'); }).catch(() => {});
+  async function start() {
+    S.snap = await kget('snap'); S.news = await kget('news');
+    route();
+    refresh(true).catch((e) => {
+      if (!LS.get('tok')) return;
+      if (S.snap) return say('連不上網路，先顯示上次的庫存');
+      $('#m').innerHTML = `<div class="msg bad">${esc(e.message)}</div><button class="w" id="again">再試一次</button>`;
+      $('#again').onclick = () => location.reload();
+    });
+    fromNotice();
+    if (native) pushOn().catch(() => {});                                       // 安卓：開通後會問一次通知權限，背景檢查一起開
+    else if (await pushState().catch(() => false)) pushOn().catch(() => {});     // iPhone：訂閱過期、換主機自動補登記
+    else if (canPush() && !LS.get('asked')) { LS.set('asked', 1); go('set'); }   // iPhone 規定要使用者自己按，先帶他到設定
+  }
+
+  addEventListener('hashchange', () => { S.moved = true; route(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.get('tok')) { refresh().catch(() => {}); fromNotice(); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+  if (LS.get('tok')) start();
+  else if (native || INSTALLED || /[?&]web=1/.test(location.search)) join();    // 電腦上要看：網址加 ?web=1
+  else install();
+})();
