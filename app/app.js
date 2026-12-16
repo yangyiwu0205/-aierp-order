@@ -115,6 +115,7 @@
   const when = (s) => String(s || '').replace(/^\d{4}-0?(\d+)-0?(\d+)[ T](\d+:\d+).*$/, '$1/$2 $3');
   const asof = () => `<div class="k mid">庫存是 ${esc(when(S.snap.at))} 的</div>`;
   const row = (l, v) => (v ? `<div class="row"><span>${l}</span><b>${esc(v)}</b></div>` : '');
+  const money = (l, v) => (v == null ? '' : row(l, '$' + num(v)));      // 雲端只給勾了成本的人，沒給就不顯示
   const pic = (k, h, cls = 'ph') => (h ? `<div class="${cls}" data-pic="${esc(k)}" data-h="${esc(h)}">…</div>` : `<div class="${cls}">沒有照片</div>`);
   const unseen = () => (S.news?.list ?? []).filter((x) => x.t > (LS.get('seen') || 0)).length;
 
@@ -175,6 +176,7 @@
     S.tab = 'find'; frame(); $('.find').hidden = true;
     $('#m').innerHTML = `<button class="bk">← 回上一頁</button>${p ? `<div class="card">${pic(p.k, p.p, 'big')}<h2>${esc(p.n)}</h2>
       <div class="row"><span>庫存</span><b class="stock ${p.q > 0 ? '' : 'no'}">${num(p.q)} ${esc(p.u || '')}</b></div>
+      ${money('成本', p.c)}${money('售價', p.r)}${money('上次成交價', p.l)}
       ${row('貨號', p.k)}${row('條碼', p.b)}${row('規格', p.s)}${p.x ? row('狀態', '停售') : ''}</div>${asof()}` : '<div class="empty">找不到這個商品</div>'}`;
     $('.bk').onclick = back;
     scrollTo(0, 0); pics();
