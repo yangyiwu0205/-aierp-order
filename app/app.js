@@ -2,6 +2,7 @@
  * 景麒查貨 —— 公司員工手機（安卓 APP、iPhone 加到主畫面共用這一份）
  * 只有兩件事：查庫存（照片、貨號、條碼）、看新品。
  * 資料由雲端 sales-quote/App.gs 給；看不看得到成本是雲端決定的，這裡只是有給才顯示。
+ * 成本、成交價、客戶賣價都要點了才出現（使用者 2026-12-17：客戶在旁邊會看到），成本 15 秒後自動蓋回去。
  */
 (() => {
   const API = window.APP_API || 'https://script.google.com/macros/s/AKfycbxbcwAR4-lWp-8ybzAAev1yzBTmz-6ITqWSoGP5blVMvHoOCl5OUgPzF6Aaq03b651E/exec';
@@ -116,6 +117,19 @@
   const asof = () => `<div class="k mid">庫存是 ${esc(when(S.snap.at))} 的</div>`;
   const row = (l, v) => (v ? `<div class="row"><span>${l}</span><b>${esc(v)}</b></div>` : '');
   const money = (l, v) => (v == null ? '' : row(l, '$' + num(v)));      // 雲端只給勾了成本的人，沒給就不顯示
+  // 成本預設蓋住：點了才看，15 秒後、切到別的 APP 都會自動蓋回去
+  let hideT;
+  const hideAll = () => { clearTimeout(hideT); $$('[data-hide]').forEach((b) => b.hide?.()); if ($('#pr')) $('#pr').innerHTML = ''; };
+  function reveal(b, html, box, tip) {
+    const cover = box.innerHTML, text = b === box ? null : b.textContent;
+    b.hide = () => { b.on = false; box.innerHTML = cover; if (text) b.textContent = text; };
+    b.onclick = () => {
+      const on = b.on; hideAll();
+      if (on) return;
+      b.on = true; box.innerHTML = html; if (text) b.textContent = tip;
+      hideT = setTimeout(hideAll, 15e3);
+    };
+  }
   const pic = (k, h, cls = 'ph') => (h ? `<div class="${cls}" data-pic="${esc(k)}" data-h="${esc(h)}">…</div>` : `<div class="${cls}">沒有照片</div>`);
   const unseen = () => (S.news?.list ?? []).filter((x) => x.t > (LS.get('seen') || 0)).length;
 
@@ -176,10 +190,38 @@
     S.tab = 'find'; frame(); $('.find').hidden = true;
     $('#m').innerHTML = `<button class="bk">← 回上一頁</button>${p ? `<div class="card">${pic(p.k, p.p, 'big')}<h2>${esc(p.n)}</h2>
       <div class="row"><span>庫存</span><b class="stock ${p.q > 0 ? '' : 'no'}">${num(p.q)} ${esc(p.u || '')}</b></div>
-      ${money('成本', p.c)}${money('售價', p.r)}${money('上次成交價', p.l)}
-      ${row('貨號', p.k)}${row('條碼', p.b)}${row('規格', p.s)}${p.x ? row('狀態', '停售') : ''}</div>${asof()}` : '<div class="empty">找不到這個商品</div>'}`;
+      ${money('售價', p.r)}
+      ${row('貨號', p.k)}${row('條碼', p.b)}${row('規格', p.s)}${p.x ? row('狀態', '停售') : ''}
+      ${LS.get('me')?.cost ? '<button class="w" id="sc" data-hide>看成本</button><div id="cs"></div><button class="w" id="sp">查賣價</button><div id="pp"></div>' : ''}</div>${asof()}` : '<div class="empty">找不到這個商品</div>'}`;
     $('.bk').onclick = back;
+    if ($('#sc')) reveal($('#sc'), money('成本', p.c) + money('上次成交價', p.l) || '<div class="k mid">這個商品沒有成本資料</div>', $('#cs'), '蓋起來');
+    if ($('#sp')) $('#sp').onclick = () => prices(p);
     scrollTo(0, 0); pics();
+  }
+
+  // 查賣價：先問要查哪個客戶，不會一打開就把別的客戶的價錢亮出來
+  function prices(p) {
+    const box = $('#pp');
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    box.innerHTML = `<form class="cf"><input id="cq" type="search" enterkeyhint="search" placeholder="客戶名稱" autocomplete="off" aria-label="客戶名稱"><button class="pri">查</button></form>
+      <button class="w" id="rc">看近期賣給誰</button><div id="pr"></div>`;
+    let n = 0;
+    const ask = async (q) => {
+      const me = ++n, out = $('#pr');
+      hideAll(); out.innerHTML = '<div class="empty">查詢中…</div>';
+      let h;
+      try {
+        const r = await call('sales', { k: p.k, q });
+        h = r.list.map((x) => `<div class="row"><span>${esc(x.n)}<br><small>${esc(x.d.replace(/-/g, '/'))}　${num(x.q)} ${esc(p.u || '')}</small></span><b>$${num(x.p)}</b></div>`).join('')
+          || `<div class="empty">${!q ? '兩年內沒有賣過' : r.found ? '這個客戶兩年內沒買過這個商品' : `找不到客戶「${esc(q)}」`}</div>`;
+        if (r.total > r.list.length) h += `<div class="k mid">只列最近 ${r.list.length} 個客戶，要找別的請打客戶名稱</div>`;
+      } catch (e) { h = `<div class="msg bad">${esc(e.message)}</div>`; }
+      if (me !== n || !out.isConnected) return;
+      out.innerHTML = h; out.scrollIntoView({ block: 'center' });
+    };
+    $('.cf').onsubmit = (e) => { e.preventDefault(); const q = $('#cq').value.trim(); if (!q) return say('請先打客戶名稱'); $('#cq').blur(); ask(q); };
+    $('#rc').onclick = () => ask('');
+    box.scrollIntoView({ block: 'nearest' });
   }
 
   function news() {
@@ -187,9 +229,10 @@
     if (!l) { m.innerHTML = '<div class="empty">正在下載新品…</div>'; return; }
     if (!l.length) { m.innerHTML = '<div class="empty">目前沒有新品</div>'; return; }
     m.innerHTML = l.map((x) => `<div class="card">${pic('N:' + x.id, x.p, 'big')}<h2>${x.t > seen ? '<span class="new">新</span>' : ''}${esc(x.title)}</h2>
-      <div class="pay">${S.news.cost ? `<div>成本<b>$${num(x.cost)}</b></div>` : ''}<div>廠商售價<b>$${num(x.price)}</b></div></div>
+      <div class="pay">${S.news.cost ? `<button class="eye" data-hide data-c="${esc(num(x.cost))}">成本<b>點我看</b></button>` : ''}<div>廠商售價<b>$${num(x.price)}</b></div></div>
       ${row('貨號', x.sku)}${row('規格', x.spec)}${row('廠商', x.vendor)}${row('說明', x.note)}
       <div class="k">${new Date(x.t).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })} 發佈</div></div>`).join('');
+    $$('.eye').forEach((b) => reveal(b, `成本<b>$${esc(b.dataset.c)}</b>`, b));
     pics();
     const t = Math.max(...l.map((x) => x.t));
     if (t > seen) { LS.set('seen', t); native?.seen?.({ t }); $('.dot')?.remove(); }
@@ -391,7 +434,7 @@
   }
 
   addEventListener('hashchange', () => { S.moved = true; route(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && LS.get('tok')) { refresh().catch(() => {}); fromNotice(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hideAll(); else if (LS.get('tok')) { refresh().catch(() => {}); fromNotice(); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
   if (LS.get('tok')) start();
   else if (native || INSTALLED || /[?&]web=1/.test(location.search)) join();    // 電腦上要看：網址加 ?web=1

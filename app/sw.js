@@ -1,5 +1,5 @@
-/* 景麒查貨：沒網路也打得開＋iPhone 新品通知。版本 d1956ece22 由 發佈網頁.js 換上 */
-const CACHE = 'jingqi-app-d1956ece22';
+/* 景麒查貨：沒網路也打得開＋iPhone 新品通知。版本 6b4e4d438c 由 發佈網頁.js 換上 */
+const CACHE = 'jingqi-app-6b4e4d438c';
 const CORE = ['./', './app.js', './app.css', './zxing.min.js', './manifest.webmanifest', './icon-192.png'];
 
 self.addEventListener('install', (e) => e.waitUntil((async () => {
