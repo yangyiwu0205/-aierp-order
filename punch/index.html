@@ -67,7 +67,7 @@ function doLogin() {
   $('go').disabled = true; $('e').textContent = '';
   S.name = n; S.pin = p;
   call('login', {}).then(function (j) {
-    S.annual = j.annual || null; S.name = j.name; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; store('punch.name', j.name); bump();
+    S.minPin = j.minPin; S.annual = j.annual || null; S.name = j.name; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; store('punch.name', j.name); bump();
     if (j.mustChange) renderForce(); else enterApp(j.role);
   }).catch(function (e) { S.name = ''; S.pin = ''; $('go').disabled = false; $('e').textContent = e.message; });
 }
@@ -107,19 +107,20 @@ function qrGo(kind) {
       (r.kind === '上班' ? '<p class="muted">下班離開前再掃一次就好。</p>' : ''), '#15803d');
   }).catch(function (e) {
     if (S.dtoken && e.message.indexOf('登入已失效') === 0) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin('請重新登入一次'); return; }
+    if (S.dtoken && e.message.indexOf('請先設定你自己的新密碼') === 0) { S.force = true; start(); return; }   // 要先換密碼:設好會接著打卡
     qrFail(geo && e.message.indexOf('沒有拿到手機的位置') === 0 ? geo : e.message);
   });
 }
 function renderForce() {
-  $('app').innerHTML = '<h1>設定你的密碼</h1><div class="card"><p>這是第一次登入,請設定一組只有你知道的新密碼 (4 到 12 個字)。</p>' +
+  $('app').innerHTML = '<h1>設定你的密碼</h1><div class="card"><p>這是第一次登入,請設定一組只有你知道的新密碼 (' + (S.minPin === 6 ? '至少 6 個字' : '4 到 12 個字') + ')。</p>' + (S.minPin === 6 ? '<div class="box">以後 AIERP 和打卡都用這一組密碼。設好就能打卡。</div>' : '') +
     '<label>新密碼</label><input id="a1" type="password" autocomplete="new-password"><label>再輸入一次</label><input id="a2" type="password" autocomplete="new-password">' +
     '<button class="p" id="fgo">設定並進入</button><div class="err" id="fe"></div></div>';
   $('fgo').onclick = function () {
     var a = $('a1').value, b = $('a2').value;
-    if (a.length < 4 || a.length > 12) { $('fe').textContent = '新密碼要 4 到 12 個字'; return; }
+    if (S.minPin === 6 ? a.length < 6 : (a.length < 4 || a.length > 12)) { $('fe').textContent = S.minPin === 6 ? '新密碼至少要 6 個字' : '新密碼要 4 到 12 個字'; return; }
     if (a !== b) { $('fe').textContent = '兩次輸入的不一樣'; return; }
     $('fgo').disabled = true;
-    call('change_pin', { newPin: a }).then(function () { S.pin = a; enterApp(S.role); })
+    call('change_pin', { newPin: a }).then(function () { if (!S.dtoken) S.pin = a; enterApp(S.role); })
       .catch(function (e) { $('fgo').disabled = false; $('fe').textContent = e.message; });
   };
 }
@@ -758,13 +759,13 @@ function start() {
     var m = location.search.match(/[?&]q=([0-9a-zA-Z]{4,20})/);
     if (API && m) { S.qr = m[1]; history.replaceState(null, '', location.pathname); }
   } catch (e) { S.qr = ''; }
-  if (S.qr && a && a.name && a.token) { S.name = a.name; S.dtoken = a.token; S.role = ''; qrGo('自動'); return; }   // 記得這支手機:一趟就打完
+  if (S.qr && !S.force && a && a.name && a.token) { S.name = a.name; S.dtoken = a.token; S.role = ''; qrGo('自動'); return; }   // 記得這支手機:一趟就打完
   if (a && a.name && a.token) {
     $('app').innerHTML = '<h1>飲美科妍打卡系統</h1><div class="card muted">登入中…</div>';
     S.name = a.name; S.dtoken = a.token;
     call('login', {}).then(function (j) {
-      S.annual = j.annual || null; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; bump();
-      enterApp(j.role);
+      S.minPin = j.minPin; S.annual = j.annual || null; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; bump();
+      if (j.mustChange) renderForce(); else enterApp(j.role);
     }).catch(function (e) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin(e.message); });
     return;
   }
