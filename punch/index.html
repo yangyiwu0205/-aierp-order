@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>飲美科妍打卡系統</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:"Microsoft JhengHei",system-ui,sans-serif;background:#f3f4f6;color:#111;font-size:17px}
+.wrap{max-width:520px;margin:0 auto;padding:14px}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px #0001}
+h1{font-size:22px;margin:6px 0 12px}h2{font-size:18px;margin:0 0 10px}
+label{display:block;margin:10px 0 4px;color:#444;font-size:15px}
+input,select,textarea{width:100%;font-size:17px;padding:11px;border:1px solid #cbd5e1;border-radius:10px;background:#fff}
+button{font-size:17px;padding:12px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;cursor:pointer}
+button.p{background:#2563eb;color:#fff;border-color:#2563eb;width:100%;margin-top:14px}
+button:disabled{opacity:.5}
+.row{display:flex;gap:10px}.row>div{flex:1}
+.muted{color:#666;font-size:14px}.err{color:#b91c1c;font-size:15px;margin-top:8px;white-space:pre-wrap}.ok{color:#15803d}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.tabs button{flex:1 1 auto;white-space:nowrap;padding:12px 10px}.tabs button.on{background:#2563eb;color:#fff;border-color:#2563eb}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:7px 4px;border-bottom:1px solid #eee;text-align:left}
+.top{display:flex;justify-content:space-between;align-items:center}
+.box{background:#fef3c7;border-radius:10px;padding:12px;margin-top:12px}
+</style></head><body><div class="wrap" id="app"></div>
+<script>
+var API = 'https://script.google.com/macros/s/AKfycbzMO6tdisIVQ_YXzcQiTbAqSCYttkIxpaS2z18ES6TWW73ce1GN4QRAHQYbKI3C_vkUgA/exec';   // 放在公司網站的那一份由 build-web.js 填雲端網址;Google 網頁版留空、用 google.script.run
+var S = { name: '', pin: '', dtoken: '', tab: 'leave', month: '', types: [], idle: null };
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return ''; } return ''; }
+var $ = function (id) { return document.getElementById(id); };
+function esc(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }   // 引號也跳脫:放進 value="..."、data-x="..." 的名字不會跑出屬性
+
+function send(p, okf, bad) {
+  if (!API) return google.script.run.withSuccessHandler(okf).withFailureHandler(bad).webCall(JSON.stringify(p));
+  fetch(API, { method: 'POST', body: JSON.stringify({ action: 'web', json: JSON.stringify(p) }) }).then(function (r) { return r.text(); }).then(okf, bad);
+}
+function call(action, body) {
+  return new Promise(function (resolve, reject) {
+    var p = { action: action, name: S.name, pin: S.pin };
+    if (S.dtoken) { p.dtoken = S.dtoken; p.adev = phoneId(); }   // 這支手機已經記住這個帳號:用憑證代替密碼
+    for (var k in body) p[k] = body[k];
+    send(p, function (t) {
+      var j; try { j = JSON.parse(t); } catch (e) { return reject(new Error('雲端回應看不懂,請再試一次')); }
+      if (!j.ok) return reject(new Error(j.message || '失敗'));
+      resolve(j);
+    }, function () { reject(new Error('連不上雲端,請確認網路')); });
+  });
+}
+
+function bump() {
+  if (S.idle) clearTimeout(S.idle);
+  if (S.name && !S.dtoken) S.idle = setTimeout(logout, 5 * 60 * 1000);   // 記住手機的帳號不用定時登出
+}
+function logout() { var was = !!S.dtoken; S.name = ''; S.pin = ''; S.dtoken = ''; if (was) store('punch.auth', null); if (S.idle) clearTimeout(S.idle); renderLogin(was ? '' : '閒置太久,已自動登出'); }
+document.addEventListener('click', bump); document.addEventListener('keydown', bump);
+
+function renderLogin(msg) {
+  $('app').innerHTML = '<h1>飲美科妍打卡系統</h1><div class="card"><h2>登入</h2>' +
+    (S.qr ? '<div class="box" style="margin-top:0">第一次用這支手機掃,要先登入一次,登入後會直接幫你打卡。以後掃了就好,不用再登入。</div>' : '') +
+    '<label>姓名或代號</label><input id="n" autocomplete="username" value="' + esc(store('punch.name')) + '">' +
+    '<label>密碼</label><input id="p" type="password" autocomplete="current-password">' +
+    '<button class="p" id="go">登入</button><div class="err" id="e">' + esc(msg || '') + '</div>' +
+    '<p class="muted">第一次登入後,這支手機會記住你,以後打開就直接進去,不用再打姓名密碼。登入可以輸入姓名,也可以只輸入你的 AIERP 代號 (比較快)。營養師登入後可以在指定地點打卡。</p></div>' +
+    '<p class="muted" style="text-align:center"><a href="#" id="pcl">這是公司電腦?按這裡用電腦打卡</a></p>';
+  $('pcl').onclick = function (e) { e.preventDefault(); store('punch.pcmode', '1'); renderPc(); };
+  if ($('n').value) $('p').focus();
+  $('go').onclick = doLogin; $('p').onkeydown = function (e) { if (e.key === 'Enter') doLogin(); };
+}
+function doLogin() {
+  var n = $('n').value.trim(), p = $('p').value;
+  if (!n || !p) { $('e').textContent = '請輸入姓名(或代號)和密碼'; return; }
+  $('go').disabled = true; $('e').textContent = '';
+  S.name = n; S.pin = p;
+  call('login', {}).then(function (j) {
+    S.annual = j.annual || null; S.name = j.name; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; store('punch.name', j.name); bump();
+    if (j.mustChange) renderForce(); else enterApp(j.role);
+  }).catch(function (e) { S.name = ''; S.pin = ''; $('go').disabled = false; $('e').textContent = e.message; });
+}
+
+function enterApp(role) { if (S.qr && (role === '員工' || role === '主管')) return qrFirst(); if (role === '營養師') renderDt(); else if (role === '老闆') renderBo(); else renderMain(); }
+// ───────── 掃牆上的 QR:開起來就直接打卡,上班下班由雲端判斷 ─────────
+function qrCard(html, color) {
+  $('app').innerHTML = '<div class="top"><h1>' + esc(S.name) + '</h1></div><div class="card" style="text-align:center;padding:28px 16px;border-top:8px solid ' + color + '">' + html + '</div>' +
+    '<button id="qmain" style="width:100%">看我的紀錄、請假、其他打卡</button>';
+  $('qmain').onclick = function () { S.qr = ''; if (S.role) { S.tab = 'punch'; renderMain(); } else start(); };
+}
+/** 剛用密碼登入:先讓雲端記住這支手機,再打卡 */
+function qrFirst() {
+  qrCard('<div style="font-size:22px">登入成功,打卡中…</div>', '#2563eb');
+  call('ph_state', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo() }).then(function (j) {
+    if (j.dtoken) store('punch.auth', JSON.stringify({ name: S.name, token: j.dtoken }));
+    if (j.phone !== '核准') { S.qr = ''; S.tab = 'punch'; renderMain(); return; }   // 換了手機要核准:走原本的畫面
+    qrGo('自動');
+  }).catch(function (e) { qrFail(e.message); });
+}
+function qrFail(m) {
+  qrCard('<div style="font-size:26px;font-weight:700;color:#b91c1c">還沒打到卡</div><p style="white-space:pre-wrap">' + esc(m) + '</p><button class="p" id="qre">再試一次</button>', '#b91c1c');
+  $('qre').onclick = function () { qrGo('自動'); };
+}
+function qrGo(kind) {
+  qrCard('<div style="font-size:22px">打卡中,請稍等…</div><p class="muted">正在確認你在公司 (第一次請按「允許」位置)</p>', '#2563eb');
+  var geo = '';
+  getPos().catch(function (e) { geo = e.message; return {}; }).then(function (g) {   // 抓不到位置還是送出:有些地點不檢查位置,由雲端決定
+    return call('ph_punch', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo(), kind: kind, site: S.qr, lat: g.lat, lng: g.lng, acc: g.acc });
+  }).then(function (r) {
+    if (r.ask) {
+      qrCard('<div style="font-size:22px;font-weight:700">你今天還沒打過上班卡</div><p>現在 ' + esc(r.now.slice(11, 16)) + ',這次是要打:</p><button class="p" id="qa1" style="font-size:22px;padding:18px">上班</button><button class="p" id="qa2" style="font-size:22px;padding:18px;background:#15803d">下班</button><p class="muted">早上忘了打上班卡的,這裡按「下班」,再請主管補上班卡。</p>', '#d97706');
+      $('qa1').onclick = function () { qrGo('上班'); }; $('qa2').onclick = function () { qrGo('下班'); };
+      return;
+    }
+    qrCard('<div style="font-size:64px;line-height:1;color:#15803d">✔</div><div style="font-size:30px;font-weight:700;margin-top:10px">' + (r.already ? '已經打過' : '') + esc(r.kind) + (r.already ? '卡了' : '打卡成功') + '</div><div style="font-size:44px;font-weight:700;margin:8px 0">' + esc(r.at.slice(11, 16)) + '</div><div class="muted">' + esc(r.site) + '</div>' +
+      (r.kind === '上班' ? '<p class="muted">下班離開前再掃一次就好。</p>' : ''), '#15803d');
+  }).catch(function (e) {
+    if (S.dtoken && e.message.indexOf('登入已失效') === 0) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin('請重新登入一次'); return; }
+    qrFail(geo && e.message.indexOf('沒有拿到手機的位置') === 0 ? geo : e.message);
+  });
+}
+function renderForce() {
+  $('app').innerHTML = '<h1>設定你的密碼</h1><div class="card"><p>這是第一次登入,請設定一組只有你知道的新密碼 (4 到 12 個字)。</p>' +
+    '<label>新密碼</label><input id="a1" type="password" autocomplete="new-password"><label>再輸入一次</label><input id="a2" type="password" autocomplete="new-password">' +
+    '<button class="p" id="fgo">設定並進入</button><div class="err" id="fe"></div></div>';
+  $('fgo').onclick = function () {
+    var a = $('a1').value, b = $('a2').value;
+    if (a.length < 4 || a.length > 12) { $('fe').textContent = '新密碼要 4 到 12 個字'; return; }
+    if (a !== b) { $('fe').textContent = '兩次輸入的不一樣'; return; }
+    $('fgo').disabled = true;
+    call('change_pin', { newPin: a }).then(function () { S.pin = a; enterApp(S.role); })
+      .catch(function (e) { $('fgo').disabled = false; $('fe').textContent = e.message; });
+  };
+}
+function renderMain() {
+  $('app').innerHTML = '<div class="top"><h1>' + esc(S.name) + '</h1><button id="out">登出</button></div>' +
+    '<div class="tabs"><button id="t0">打卡</button><button id="t1">請假</button><button id="t2">我的紀錄</button>' + (S.role === '主管' ? '<button id="t3">全部紀錄</button>' : '') + (S.role === '主管' ? '<button id="t5">手機授權</button>' : '') + (S.canProxy ? '<button id="t4">代打卡</button>' : '') + '</div><div id="body"></div>';
+  $('out').onclick = logout;
+  if (S.annual) $('app').querySelector('.tabs').insertAdjacentHTML('afterend', '<div class="muted" style="margin:-4px 0 10px">特休剩餘 <b>' + esc(S.annual.remain) + '</b> 天 (本週期應得 ' + esc(S.annual.entitled) + ' 天、已休 ' + esc(S.annual.used) + ' 天' + (S.annual.asOf ? ',' + esc(S.annual.asOf.slice(5)) + ' 更新' : '') + ')</div>');
+  $('t0').className = S.tab === 'punch' ? 'on' : ''; $('t1').className = S.tab === 'leave' ? 'on' : ''; $('t2').className = S.tab === 'rec' ? 'on' : '';
+  $('t0').onclick = function () { S.tab = 'punch'; renderMain(); };
+  if ($('t5')) { $('t5').className = S.tab === 'svph' ? 'on' : ''; $('t5').onclick = function () { S.tab = 'svph'; renderMain(); }; }
+  if ($('t4')) { $('t4').className = S.tab === 'proxy' ? 'on' : ''; $('t4').onclick = function () { S.tab = 'proxy'; renderMain(); }; }
+  if ($('t3')) { $('t3').className = S.tab === 'all' ? 'on' : ''; $('t3').onclick = function () { S.tab = 'all'; renderMain(); }; }
+  $('t1').onclick = function () { S.tab = 'leave'; renderMain(); };
+  $('t2').onclick = function () { S.tab = 'rec'; renderMain(); };
+  if (S.tab === 'punch') renderPh(); else if (S.tab === 'leave') renderLeave(); else if (S.tab === 'all') renderView(); else if (S.tab === 'proxy') renderProxy(); else if (S.tab === 'svph') renderSvPhones(); else renderRec();
+}
+
+
+// ───────── 內勤手機打卡:這支手機要先綁定、老闆核准,而且要在老闆指定的地點範圍內 ─────────
+function phoneId() {
+  try {
+    var id = localStorage.getItem('punch.phone');
+    if (!id) {
+      id = 'ph-';
+      var a = new Uint8Array(12); crypto.getRandomValues(a);
+      for (var i = 0; i < a.length; i++) id += ('0' + a[i].toString(16)).slice(-2);
+      localStorage.setItem('punch.phone', id);
+    }
+    return id;
+  } catch (e) { return ''; }
+}
+function phoneInfo() {
+  try {
+    var u = navigator.userAgent || '', os = '', br = '';
+    var m;
+    if ((m = u.match(/iPhone OS ([0-9_]+)/))) os = 'iPhone iOS ' + m[1].split('_').join('.');
+    else if ((m = u.match(/iPad.*OS ([0-9_]+)/))) os = 'iPad iOS ' + m[1].split('_').join('.');
+    else if ((m = u.match(/Android ([0-9.]+); ([^;)]+)/))) os = 'Android ' + m[1] + ' ' + m[2].trim();
+    else if (u.indexOf('Android') >= 0) os = 'Android';
+    else if (u.indexOf('Windows') >= 0) os = 'Windows 電腦';
+    else if (u.indexOf('Mac OS') >= 0) os = 'Mac 電腦';
+    else os = '不明裝置';
+    if (os.indexOf('iPhone') === 0) {
+      var IP = { '375x667': 'SE/6/7/8', '375x812': 'X/XS/11 Pro/12 mini/13 mini', '414x896': 'XR/11/XS Max/11 Pro Max', '390x844': '12/13/14', '428x926': '12/13 Pro Max/14 Plus', '393x852': '14 Pro/15/15 Pro/16', '430x932': '14 Pro Max/15 Plus/15 Pro Max/16 Plus', '402x874': '16 Pro', '440x956': '16 Pro Max' };
+      var mdl = IP[Math.min(screen.width, screen.height) + 'x' + Math.max(screen.width, screen.height)];
+      if (mdl) os = os.replace('iPhone', 'iPhone ' + mdl + ' 級');
+    }
+    if (u.indexOf(' Line/') >= 0 || u.indexOf(' LIFF') >= 0) br = 'LINE';
+    else if (u.indexOf('CriOS') >= 0 || (u.indexOf('Chrome/') >= 0 && u.indexOf('Edg') < 0 && u.indexOf('SamsungBrowser') < 0)) br = 'Chrome';
+    else if (u.indexOf('SamsungBrowser') >= 0) br = 'Samsung 瀏覽器';
+    else if (u.indexOf('Edg') >= 0) br = 'Edge';
+    else if (u.indexOf('Safari/') >= 0) br = 'Safari';
+    else br = '其他瀏覽器';
+    return os + ' ' + br + ' ' + Math.round(screen.width) + 'x' + Math.round(screen.height);
+  } catch (e) { return ''; }
+}
+function phoneFp() {
+  try {
+    var gl = '';
+    try {
+      var c = document.createElement('canvas'), x = c.getContext('webgl') || c.getContext('experimental-webgl');
+      var ext = x && x.getExtension('WEBGL_debug_renderer_info');
+      gl = ext ? String(x.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+    } catch (e) { gl = ''; }
+    var u = navigator.userAgent || '';
+    var fam = u.indexOf('iPhone') >= 0 ? 'iphone' : u.indexOf('iPad') >= 0 ? 'ipad' : u.indexOf('Android') >= 0 ? 'android' : 'other';
+    var s = [Math.min(screen.width, screen.height), Math.max(screen.width, screen.height), window.devicePixelRatio || 1, navigator.hardwareConcurrency || 0, navigator.maxTouchPoints || 0, gl, fam,
+      (Intl.DateTimeFormat().resolvedOptions().timeZone || '')].join('|');
+    var h1 = 2166136261, h2 = 5381;
+    for (var i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619) >>> 0; h2 = (Math.imul(h2, 33) + s.charCodeAt(i)) >>> 0; }
+    return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+  } catch (e) { return ''; }
+}
+function phoneCode(id) { return String(id || '').slice(-4).toUpperCase(); }
+function renderPh(msg, cls) {
+  var did = phoneId();
+  $('body').innerHTML = '<div class="card muted">讀取中…</div>';
+  if (!did) { $('body').innerHTML = '<div class="card err">這個瀏覽器不能記住這支手機,請用 Chrome 或 Safari,不要用無痕模式</div>'; return; }
+  call('ph_state', { deviceId: did, fp: phoneFp(), info: phoneInfo() }).then(function (j) {
+    if (j.dtoken) store('punch.auth', JSON.stringify({ name: S.name, token: j.dtoken }));   // 記住這支手機:下次不用再打字
+    drawPh(j, msg, cls);
+  })
+    .catch(function (e) { $('body').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+}
+function codeBox() {
+  return '<div style="margin-top:14px;border-top:1px solid #eee;padding-top:10px"><b>已經在這支手機的別的瀏覽器綁定過?</b>' +
+    '<p class="muted">到原本能打卡的瀏覽器,按「產生連結碼」,5 分鐘內在這裡輸入,就不用等老闆核准。</p>' +
+    '<input id="lcin" inputmode="numeric" maxlength="6" placeholder="6 位數連結碼"><button class="p" id="lcgo">用連結碼加入</button></div>';
+}
+function drawPh(j, msg, cls) {
+  S.phSites = j.sites;
+  var h = '<div class="card"><h2>手機打卡</h2>';
+  if (j.phone === '未登記') {
+    h += '<p>第一次登入的手機會直接綁定給你。<b>一個人只能綁一支手機</b>,之後要換手機要請主管核准。</p><button class="p" id="reg">綁定這支手機</button>';
+  } else if (j.phone === '待核准') {
+    h += '<div class="box">已送出申請,等主管或老闆核准後就能打卡。核准後回到這裡重新整理。<br>這支手機的<b>裝置碼:' + esc(phoneCode(phoneId())) + '</b> (核准時會對照,可以告訴他)</div><button class="p" id="rf">重新整理</button>';
+  } else if (j.phone === '別人的') {
+    h += '<div class="box">這支手機綁定給別人了,不能幫你打卡。請用你自己的手機。</div>';
+  } else if (j.phone === '已綁其他手機') {
+    h += j.swap ? '<div class="box">你已經綁定過手機,但這個瀏覽器沒有被認出來 (換了手機、換了瀏覽器,或清掉網站資料都會這樣)。如果這就是你要用的手機,按下面送出「換手機申請」,主管或老闆核准後原本那一筆會自動停用。</div><button class="p" id="reg">申請換成這支手機</button>' + codeBox()
+      : '<div class="box">你已經送出過綁定/換手機申請了,請等老闆核准後再回來。</div><button class="p" id="rf">重新整理</button>' + codeBox();
+  } else if (j.phone === '停用') {
+    h += '<div class="box">這支手機已被停用,請跟公司說。</div>';
+  } else if (!j.sites.length) {
+    h += '<div class="box">你目前不能用手機打卡,請跟公司說。</div>';
+  } else {
+    h += '<label>地點</label><select id="site">' + j.sites.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === j.defaultSite ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+      '<div class="row"><div><button class="p" id="b1">上班打卡</button></div><div><button class="p" id="b2">下班打卡</button></div></div>' +
+      '<button class="p" id="b3" style="background:#7c3aed;margin-top:8px">直播打卡 (今天有直播)</button><p class="muted" style="margin:4px 0 0">直播一場按一次。直播打卡只登記有直播,不算上下班時間;上下班卡還是要照打。</p>';
+    h += '<details style="margin-top:12px"><summary class="muted">要在別的瀏覽器 (例如 LINE) 用這支手機打卡?</summary><p class="muted">按下面產生連結碼,5 分鐘內在別的瀏覽器登入同一個帳號、輸入這組碼就好,不用老闆再核准。</p><button id="lc">產生連結碼</button><div id="lcout" style="font-size:28px;letter-spacing:4px;margin-top:8px"></div></details>';
+    if (j.today.length) h += '<p class="muted" style="margin-top:10px">今天已打:' + j.today.map(function (x) { return esc(x.kind) + ' ' + esc(x.at.slice(11, 16)) + (x.site ? ' (' + esc(x.site) + ')' : ''); }).join('、') + '</p>';
+  }
+  if (j.phone === '核准') {
+    h += '<div style="margin-top:14px;border-top:1px solid #eee;padding-top:10px"><b>今天公差</b>' + (j.trip ?
+      '<div class="box">今天已登記公差:' + esc(j.trip.dest) + ' (' + esc(j.trip.at.slice(11, 16)) + '),公差日不計上下班。</div>' :
+      '<p class="muted">公差那天不計上下班,但要記錄目的地和位置備查。請<b>到了目的地</b>再登記。</p><input id="dest" placeholder="目的地 (例如:高雄展場、客戶公司)"><button class="p" id="tripgo">登記今天公差 (記錄位置)</button>') + '</div>';
+  }
+  h += '<p class="muted" style="margin-top:10px">同一支手機用 LINE、Chrome、Safari 開都可以,系統會自動認得。換了新手機才需要老闆核准。</p><div class="' + (cls || 'muted') + '" id="msg" style="margin-top:10px;white-space:pre-wrap">' + esc(msg || (j.phone === '核准' ? '按下去會抓手機位置,要在指定地點才能打卡。上班、下班可以在不同地點 (各選當下所在的地點)。第一次請按「允許」位置權限。' : '')) + '</div></div>';
+  $('body').innerHTML = h;
+  if ($('reg')) $('reg').onclick = function () {
+    $('reg').disabled = true;
+    call('ph_register', { deviceId: phoneId(), info: phoneInfo(), fp: phoneFp() }).then(function () { renderPh('已送出綁定,請等老闆核准', 'ok'); }).catch(function (e) { renderPh(e.message, 'err'); });
+  };
+  if ($('rf')) $('rf').onclick = function () { renderPh(); };
+  if ($('lc')) $('lc').onclick = function () {
+    $('lc').disabled = true;
+    call('ph_linkcode', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo() }).then(function (r) { $('lcout').textContent = r.code; $('lc').disabled = false; })
+      .catch(function (e) { $('lcout').innerHTML = '<span class="err" style="font-size:15px;letter-spacing:0">' + esc(e.message) + '</span>'; $('lc').disabled = false; });
+  };
+  if ($('lcgo')) $('lcgo').onclick = function () {
+    $('lcgo').disabled = true;
+    call('ph_link', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo(), code: $('lcin').value.trim() }).then(function () { renderPh('已加入,可以打卡了', 'ok'); })
+      .catch(function (e) { renderPh(e.message, 'err'); });
+  };
+  if ($('tripgo')) $('tripgo').onclick = function () {
+    var dest = $('dest').value.trim();
+    var m = $('msg'); m.className = 'muted';
+    if (dest.length < 2) { m.className = 'err'; m.textContent = '請填目的地'; return; }
+    $('tripgo').disabled = true; m.textContent = '定位中… 請稍等 (最多 20 秒)';
+    getPos().then(function (g) {
+      m.textContent = '送出中…';
+      return call('trip_submit', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo(), dest: dest, lat: g.lat, lng: g.lng, acc: g.acc });
+    }).then(function (r) { renderPh('已登記今天公差:' + r.dest, 'ok'); }).catch(function (e) { renderPh(e.message, 'err'); });
+  };
+  if ($('b1')) $('b1').onclick = function () { phGo('上班'); };
+  if ($('b2')) $('b2').onclick = function () { phGo('下班'); };
+  if ($('b3')) $('b3').onclick = function () { if (confirm('登記今天有直播 (算一場)?')) phGo('直播'); };
+}
+function phGo(kind) {
+  var site = $('site').value;
+  $('b1').disabled = true; $('b2').disabled = true; if ($('b3')) $('b3').disabled = true;
+  var m = $('msg'); m.className = 'muted'; m.textContent = '定位中… 請稍等 (最多 20 秒)';
+  var so = (S.phSites || []).filter(function (s) { return s.id === site; })[0];
+  (so && so.open ? Promise.resolve({}) : getPos()).then(function (g) {
+    m.textContent = '送出中…';
+    return call('ph_punch', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo(), kind: kind, site: site, lat: g.lat, lng: g.lng, acc: g.acc });
+  }).then(function (r) { renderPh('已記錄「' + kind + '」 ' + r.at.slice(11, 16) + ' (' + r.site + ')', 'ok'); })
+    .catch(function (e) { renderPh(e.message, 'err'); });
+}
+function dayList(a, b) {
+  var out = [], d = new Date(a + 'T00:00:00Z'), e = new Date(b + 'T00:00:00Z');
+  while (d <= e && out.length < 130) { out.push(d.toISOString().slice(0, 10)); d = new Date(d.getTime() + 86400000); }
+  return out;
+}
+var WDN = ['日', '一', '二', '三', '四', '五', '六'];
+function wdName(s) { return WDN[new Date(s + 'T00:00:00Z').getUTCDay()]; }
+function renderLeave() {
+  var opts = '<option value="">請選擇</option>' + S.types.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('');
+  $('body').innerHTML = '<div class="card"><h2>填請假單</h2>' +
+    '<div class="row"><div><label>從</label><input id="d" type="date"></div><div><label>到 (只請一天可不填)</label><input id="d2" type="date"></div></div>' +
+    '<label>或直接輸入請假天數 (不含週六日,會自動算出「到」)</label><input id="nd" type="number" min="1" max="90" inputmode="numeric" placeholder="例如 10">' +
+    '<div id="days" class="muted" style="margin-top:8px">選好日期後,這裡會列出每一天,可以取消勾選不請的日子 (預設週六日不勾)</div>' +
+    '<label>假別</label><select id="ty">' + opts + '</select>' +
+    '<div id="half" style="display:none"><label>特休要請</label><select id="hf"><option value="full">全天</option><option value="am">上半天 (上班到 12:00)</option><option value="pm">下半天 (13:00 到下班)</option></select><p class="muted" style="margin:4px 0 0">特休只能請全天或半天,不能請幾個小時。</p></div>' +
+    '<div class="row" id="tm"><div><label>每天開始時間</label><input id="s" type="time" value="08:30"></div><div><label>每天結束時間</label><input id="e" type="time" value="17:30"></div></div>' +
+    '<label>事由</label><textarea id="r" rows="2"></textarea>' +
+    '<div class="err" id="m"></div><button class="p" id="chk">填好了,下一步</button></div>';
+  var build = function () {
+    var a = $('d').value, b = $('d2').value || a;
+    if (!a) return;
+    if (b < a) { $('days').innerHTML = '<span class="err">「到」要比「從」晚</span>'; return; }
+    var ds = dayList(a, b), single = ds.length === 1;
+    if (ds.length > 130) { $('days').innerHTML = '<span class="err">一次最多約 4 個月,請分開送</span>'; return; }
+    $('days').className = '';
+    $('days').innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:6px">' + ds.map(function (x) {
+      var wk = wdName(x), off = wk === '六' || wk === '日';
+      return '<label style="display:inline-flex;align-items:center;gap:4px;margin:0;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff"><input type="checkbox" style="width:auto" data-day="' + x + '"' + (single || !off ? ' checked' : '') + '> ' + x.slice(5) + ' (' + wk + ')</label>';
+    }).join('') + '</div><p class="muted" id="cnt"></p>';
+    var upd = function () { $('cnt').textContent = '共 ' + picked().length + ' 天'; };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-day]'), function (c) { c.onchange = upd; });
+    upd();
+  };
+  var picked = function () { var o = []; Array.prototype.forEach.call(document.querySelectorAll('[data-day]'), function (c) { if (c.checked) o.push(c.getAttribute('data-day')); }); return o; };
+  var fromDays = function () {
+    var a = $('d').value, n = parseInt($('nd').value, 10);
+    if (!a || !(n >= 1)) return;
+    if (n > 90) { $('days').innerHTML = '<span class="err">一次最多 90 天,請分開送</span>'; return; }
+    var d = new Date(a + 'T00:00:00Z'), left = n;
+    while (true) {
+      var wk = d.getUTCDay();
+      if (wk !== 0 && wk !== 6) { left--; if (left === 0) break; }
+      d = new Date(d.getTime() + 86400000);
+    }
+    $('d2').value = d.toISOString().slice(0, 10);
+    build();
+  };
+  $('d').onchange = function () { if ($('nd').value) fromDays(); else build(); };
+  $('d2').onchange = function () { $('nd').value = ''; build(); };
+  $('nd').oninput = fromDays;
+  var isAnnual = function () { return $('ty').value === '特休'; };
+  $('ty').onchange = function () { $('half').style.display = isAnnual() ? '' : 'none'; $('tm').style.display = isAnnual() ? 'none' : ''; };
+  $('chk').onclick = function () {
+    var f = { dates: picked(), type: $('ty').value, start: $('s').value, end: $('e').value, leaveReason: $('r').value.trim() };
+    if (isAnnual()) {   // 特休:全天/上半天/下半天,時間用上面預設的上下班時間
+      var hf = $('hf').value;
+      if (hf === 'am') f.end = '12:00'; else if (hf === 'pm') f.start = '13:00';
+    }
+    var miss = [];
+    if (!f.dates.length) miss.push('請假日期 (至少勾一天)'); if (!f.type) miss.push('假別'); if (!f.start) miss.push('開始時間');
+    if (!f.end) miss.push('結束時間'); if (f.leaveReason.length < 2) miss.push('事由');
+    if (miss.length) { $('m').textContent = '還沒填:' + miss.join('、'); return; }
+    if (f.end <= f.start) { $('m').textContent = '結束時間要比開始時間晚'; return; }
+    confirmLeave(f);
+  };
+}
+function confirmLeave(f) {
+  $('body').innerHTML = '<div class="card"><h2>請確認</h2><table>' +
+    '<tr><td>日期</td><td>共 ' + f.dates.length + ' 天:<br>' + f.dates.map(function (x) { return esc(x) + ' (' + wdName(x) + ')'; }).join('<br>') + '</td></tr><tr><td>假別</td><td>' + esc(f.type) + '</td></tr>' +
+    '<tr><td>每天</td><td>' + esc(f.start) + ' 到 ' + esc(f.end) + '</td></tr><tr><td>事由</td><td>' + esc(f.leaveReason) + '</td></tr></table>' +
+    '<div class="box">送出後,要修改或取消,要請主管在台中辦公室的電腦上輸入密碼才能改。</div>' +
+    '<div class="err" id="m"></div><button class="p" id="send">確定送出</button><button style="width:100%;margin-top:10px" id="back">回去改</button></div>';
+  $('back').onclick = renderLeave;
+  $('send').onclick = function () {
+    $('send').disabled = true;
+    call('leave_submit', f).then(function (j) {
+      $('body').innerHTML = '<div class="card"><h2 class="ok">已送出</h2><p>' + esc(j.summary) + '</p><button class="p" id="more">再填一張</button></div>';
+      $('more').onclick = renderLeave;
+    }).catch(function (e) { $('send').disabled = false; $('m').textContent = e.message; });
+  };
+}
+
+function renderRec() {
+  $('body').innerHTML = '<div class="card"><div class="top"><button id="pv">上個月</button><b id="mo">' + esc(S.month) + '</b><button id="nx">下個月</button></div><div id="list" class="muted" style="margin-top:12px">讀取中…</div></div>';
+  $('pv').onclick = function () { S.month = shift(S.month, -1); renderRec(); };
+  $('nx').onclick = function () { S.month = shift(S.month, 1); renderRec(); };
+  call('my_month', { month: S.month }).then(function (j) {
+    var days = {};
+    j.punches.forEach(function (p) {
+      var d = p.at.slice(0, 10); days[d] = days[d] || { in: '', out: '', live: [] };
+      var t = p.at.slice(11, 16);
+      if (p.kind === '上班' && (!days[d].in || t < days[d].in)) days[d].in = t;
+      if (p.kind === '下班' && (!days[d].out || t > days[d].out)) days[d].out = t;
+      if (p.kind === '直播') days[d].live.push(t);
+    });
+    var keys = Object.keys(days).sort();
+    var h = '<h2>上下班</h2>' + (keys.length ? '<table><tr><th>日期</th><th>上班</th><th>下班</th><th>直播</th></tr>' + keys.map(function (d) {
+      return '<tr><td>' + d.slice(5) + '</td><td>' + (days[d].in || '-') + '</td><td>' + (days[d].out || '-') + '</td><td>' + (days[d].live.length ? days[d].live.length + ' 場<div class="muted">' + days[d].live.sort().join(' ') + '</div>' : '') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月沒有打卡紀錄</p>');
+    h += '<h2 style="margin-top:16px">請假</h2>' + (j.leaves.length ? '<table><tr><th>日期</th><th>假別</th><th>時間</th></tr>' + j.leaves.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (l) {
+      return '<tr><td>' + l.date.slice(5) + '</td><td>' + esc(l.type) + '</td><td>' + esc(l.start) + '-' + esc(l.end) + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月沒有請假</p>');
+    $('list').className = ''; $('list').innerHTML = h;
+  }).catch(function (e) { $('list').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
+}
+
+// ───────── 營養師:在指定地點 (範圍內) 用手機打卡 ─────────
+function renderDt() {
+  $('app').innerHTML = '<div class="top"><h1>' + esc(S.name) + '</h1><button id="out">登出</button></div><div id="body"><div class="card muted">讀取中…</div></div>';
+  $('out').onclick = logout;
+  call('dt_state', {}).then(function (j) { S.dt = j; drawDt('', ''); }).catch(function (e) { $('body').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+}
+function drawDt(msg, cls) {
+  var j = S.dt, open = j.open;
+  var opts = j.sites.map(function (s) { return '<option value="' + esc(s.id) + '"' + (open && open.site === s.id ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('');
+  $('body').innerHTML = '<div class="card"><h2>現場打卡</h2>' +
+    (j.sites.length ? '' : '<div class="err">老闆還沒有設定打卡地點,請先通知老闆</div>') +
+    (open ? '<div class="box">已在 ' + esc(open.at.slice(11, 16)) + ' 到場「' + esc(open.siteName) + '」。活動結束請按「完成打卡」。</div>' : '') +
+    '<label>地點</label><select id="site"' + (open ? ' disabled' : '') + '>' + opts + '</select>' +
+    '<div class="row"><div><button class="p" id="b1"' + (open || !j.sites.length ? ' disabled' : '') + '>到場打卡</button></div>' +
+    '<div><button class="p" id="b2"' + (!open ? ' disabled' : '') + '>完成打卡</button></div></div>' +
+    '<div class="' + (cls || 'muted') + '" id="msg" style="margin-top:10px;white-space:pre-wrap">' + esc(msg || '按下去會抓手機位置,要在指定地點範圍內才能打卡。第一次請按「允許」位置權限。') + '</div></div>' +
+    '<div class="card"><div class="top"><button id="pv">上個月</button><b id="mo">' + esc(S.month) + '</b><button id="nx">下個月</button></div><div id="list" class="muted" style="margin-top:12px">讀取中…</div></div>';
+  $('b1').onclick = function () { dtGo('到場'); };
+  $('b2').onclick = function () { dtGo('完成'); };
+  $('pv').onclick = function () { S.month = shift(S.month, -1); loadDtMonth(); };
+  $('nx').onclick = function () { S.month = shift(S.month, 1); loadDtMonth(); };
+  loadDtMonth();
+}
+function getPos() {
+  return new Promise(function (resolve, reject) {
+    if (!navigator.geolocation) return reject(new Error('這支手機的瀏覽器不能定位,請換 Chrome 或 Safari 開啟'));
+    navigator.geolocation.getCurrentPosition(function (p) {
+      resolve({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy });
+    }, function (e) {
+      reject(new Error(e.code === 1 ? '手機不讓這個網頁用位置。請到手機設定 / 瀏覽器的網站設定,把「位置」改成允許,再按一次' :
+        e.code === 3 ? '定位等太久了。請到空曠處、打開手機的「位置」和「精確位置」,再按一次' : '手機抓不到位置,請打開手機的「位置」再按一次'));
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+function dtGo(kind) {
+  var site = $('site').value;
+  $('b1').disabled = true; $('b2').disabled = true;
+  var m = $('msg'); m.className = 'muted'; m.textContent = '定位中… 請稍等 (最多 20 秒)';
+  getPos().then(function (g) {
+    m.textContent = '確認地點中…';
+    return call('dt_punch', { kind: kind, site: site, lat: g.lat, lng: g.lng, acc: g.acc });
+  }).then(function (r) {
+    return call('dt_state', {}).then(function (j) { S.dt = j; drawDt('已記錄「' + kind + '」 ' + r.at.slice(11, 16) + ' (' + r.site + ')', 'ok'); });
+  }).catch(function (e) {
+    return call('dt_state', {}).then(function (j) { S.dt = j; drawDt(e.message, 'err'); }, function () { drawDt(e.message, 'err'); });
+  });
+}
+function loadDtMonth() {
+  $('mo').textContent = S.month;
+  call('dt_month', { month: S.month }).then(function (j) {
+    var h = j.sessions.length ? '<table><tr><th>日期</th><th>到場</th><th>完成</th><th></th></tr>' + j.sessions.map(function (s) {
+      return '<tr><td>' + s.date.slice(5) + '</td><td>' + (s.inAt ? s.inAt.slice(11, 16) : '-') + '</td><td>' + (s.outAt ? s.outAt.slice(11, 16) : '-') + '</td><td>' + (s.status === '完整' ? '' : '<span class="err">' + esc(s.status) + '</span>') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月還沒有打卡</p>';
+    h += '<p><b>共 ' + j.count + ' 場,' + j.total + ' 元</b></p>';
+    $('list').className = ''; $('list').innerHTML = h;
+  }).catch(function (e) { $('list').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
+}
+
+// ───────── 老闆後台:改人員、授權電腦/手機、營養師設定 (網頁版,老闆帳號才進得來) ─────────
+function bo(op, args) { return call('bo', { op: op, args: args || {} }); }
+function renderBo() {
+  S.bo = S.bo || 'ppl';
+  $('app').innerHTML = '<div class="top"><h1>後台 ' + esc(S.name) + '</h1><button id="out">登出</button></div>' +
+    '<div class="tabs"><button id="b1">人員</button><button id="b2">電腦</button><button id="b4">手機打卡</button><button id="b5">紀錄</button><button id="b6">代打卡</button><button id="b3">營養師</button></div><div id="body"><div class="card muted">讀取中…</div></div>';
+  $('out').onclick = logout;
+  [['ppl', 'b1'], ['dev', 'b2'], ['ph', 'b4'], ['rec', 'b5'], ['prx', 'b6'], ['dt', 'b3']].forEach(function (kb) { var b = $(kb[1]); b.className = S.bo === kb[0] ? 'on' : ''; b.onclick = function () { S.bo = kb[0]; renderBo(); }; });
+  if (S.bo === 'rec') { renderView(); return; }
+  if (S.bo === 'prx') { renderProxy(); return; }
+  bo('admin_export', { month: S.month }).then(function (j) { S.boData = j; drawBo(); }).catch(function (e) { $('body').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+}
+function boDo(op, args, okMsg) {
+  return bo(op, args).then(function () { toastBo(okMsg); renderBo(); }).catch(function (e) { toastBo(e.message, true); });
+}
+function toastBo(m, bad) { var d = $('bomsg'); if (d) { d.className = bad ? 'err' : 'ok'; d.textContent = m; } }
+function drawBo() {
+  var j = S.boData, h = '<div id="bomsg" class="muted"></div>';
+  if (S.bo === 'ppl') {
+    var all = j.employees.concat(j.dietitians.map(function (d) { return { name: d.name, role: '營養師', status: d.status, company: d.company }; }));
+    h += '<div class="card"><h2>人員與密碼</h2><table>' + all.map(function (e, i) {
+      return '<tr><td>' + esc(e.name) + '<div class="muted">' + esc(e.role) + ' / ' + esc(e.status) + ' / ' + esc(e.company || '黑白馬') + '</div></td><td>' +
+        '<button data-co="' + i + '">改公司</button> ' +
+        '<button data-pin="' + i + '">重設密碼</button> ' +
+        (e.role === '營養師' ? '' : '<button data-role="' + i + '">改成' + (e.role === '主管' ? '員工' : '主管') + '</button> ') +
+        (e.role === '主管' ? '<button data-px="' + i + '">' + ((j.proxyNames || []).indexOf(e.name) >= 0 ? '取消代打卡權限' : '給代打卡權限') + '</button> ' : '') +
+        '<button data-st="' + i + '">' + (e.status === '在職' ? '停用' : '恢復在職') + '</button></td></tr>'; }).join('') + '</table>' +
+      '<h2 style="margin-top:14px">新增人員</h2><input id="nn" placeholder="姓名 (要跟員工資料庫一樣)"><label>公司 (人員編制,空白 = 黑白馬)</label><input id="nc" placeholder="黑白馬"><label>角色</label><select id="nr"><option>員工</option><option>主管</option><option>營養師</option></select>' +
+      '<label>先給他一組密碼 (4 個字以上)</label><input id="np"><button class="p" id="nadd">新增</button><p class="muted">至少要有 2 位主管。新增員工後,薪水要算得到,姓名也要在員工資料庫裡。</p></div>';
+    $('body').innerHTML = h;
+    $('nadd').onclick = function () { boDo('admin_employee', { name: $('nn').value.trim(), role: $('nr').value, pin: $('np').value, company: $('nc').value.trim() }, '新增好了'); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pin]'), function (b) { b.onclick = function () { var e = all[b.getAttribute('data-pin')], pin = prompt('幫 ' + e.name + ' 設一組新密碼 (4 個字以上)'); if (pin) boDo('admin_employee', { name: e.name, pin: pin }, '密碼重設好了'); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-co]'), function (b) { b.onclick = function () { var e = all[b.getAttribute('data-co')], c = prompt('幫 ' + e.name + ' 設定公司 (人員編制)', e.company || '黑白馬'); if (c) boDo('admin_employee', { name: e.name, company: c.trim() }, '公司改好了'); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-px]'), function (b) { b.onclick = function () { var e = all[b.getAttribute('data-px')], on = (j.proxyNames || []).indexOf(e.name) < 0; boDo('admin_proxy', { name: e.name, on: on }, on ? '已給 ' + e.name + ' 代打卡權限' : '已取消'); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-role]'), function (b) { b.onclick = function () { var e = all[b.getAttribute('data-role')]; boDo('admin_employee', { name: e.name, role: e.role === '主管' ? '員工' : '主管' }, '改好了'); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-st]'), function (b) { b.onclick = function () { var e = all[b.getAttribute('data-st')]; if (e.status === '在職' && !confirm('停用 ' + e.name + '?他就登入不了了')) return; boDo('admin_employee', { name: e.name, status: e.status === '在職' ? '停用' : '在職' }, '改好了'); }; });
+  } else if (S.bo === 'dev') {
+    h += '<div class="card"><h2>可以打卡的電腦/手機</h2>' + (j.devices.length ? '<table>' + j.devices.map(function (d, i) {
+      return '<tr><td>' + esc(d.名稱) + '<div class="muted">登記 ' + esc((d.登記時間 || '').slice(0, 16)) + ' / 最後用 ' + esc((d.最後使用 || '').slice(5, 16)) + '</div></td><td>' + esc(d.狀態) + '<br>' +
+        (d.狀態 !== '核准' ? '<button data-dv="' + i + '" data-s="核准">核准</button> ' : '') + (d.狀態 !== '停用' ? '<button data-dv="' + i + '" data-s="停用">停用</button>' : '') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">還沒有電腦登記</p>') +
+      '<p class="muted">新電腦/手機登記後會出現在這裡,按「核准」才能打卡。換手機:停用舊的、核准新的。</p></div>';
+    $('body').innerHTML = h;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dv]'), function (b) { b.onclick = function () { var d = j.devices[b.getAttribute('data-dv')]; boDo('admin_device', { id: d.編號, status: b.getAttribute('data-s') }, b.getAttribute('data-s') === '核准' ? '核准了' : '已停用'); }; });
+  } else if (S.bo === 'ph') {
+    var ss = j.sites.filter(function (x) { return x.狀態 === '啟用'; });
+    h += '<div class="card"><h2>內勤手機打卡</h2><p class="muted">員工第一次在手機綁定後出現在這裡,你確認是本人的手機再按「核准」。一個人只能有一支手機,換手機:核准新的,舊的自動停用。預設每個人所有地點都能打卡,只有想限制某個人時才取消勾選再儲存 (全部取消勾選 = 這個人不能用手機打卡)。</p>' +
+      (ss.length ? '<label>員工打卡時預設選的地點</label><select id="dfs"><option value="">(不指定,選清單第一個)</option>' + ss.map(function (x) { return '<option value="' + esc(x.編號) + '"' + (x.編號 === j.defaultSite ? ' selected' : '') + '>' + esc(x.名稱) + '</option>'; }).join('') + '</select><button class="p" id="dfsb">儲存預設地點</button>' : '<p class="err">還沒有打卡地點,請先到「營養師」分頁新增地點</p>') + '</div>';
+    j.employees.filter(function (e) { return e.status === '在職'; }).forEach(function (e, i) {
+      var phs = j.phones.filter(function (x) { return x.員工 === e.name && x.狀態 !== '停用'; }), mine = (j.staffSites || {})[e.name] || (j.staffSites && j.staffSites.hasOwnProperty(e.name) ? [] : ss.filter(function (x) { return String(x.範圍公尺) !== '0'; }).map(function (x) { return x.編號; }));
+      h += '<div class="card"><b>' + esc(e.name) + '</b> <span class="muted">' + esc(e.role) + '</span>' +
+        (phs.length ? phs.map(function (x) { return '<div style="margin-top:6px">手機:' + esc(x.狀態) + (x.狀態 === '待核准' && phs.some(function (y) { return y.狀態 === '核准'; }) ? ' <b class="err">(換手機申請:核准後舊手機自動停用)</b>' : '') + ' <b>' + esc(x.裝置資訊 || '(沒有機型資料)') + '</b> <span class="muted">裝置碼 ' + esc(String(x.編號).slice(-4).toUpperCase()) + ' / 登記 ' + esc(x.登記時間.slice(5, 16)) + (x.最後使用 ? ' / 最後用 ' + esc(x.最後使用.slice(5, 16)) : '') + '</span> ' +
+          (x.狀態 === '待核准' ? '<button data-ph="' + esc(x.編號) + '" data-s="核准">核准</button> ' : '') + '<button data-ph="' + esc(x.編號) + '" data-s="停用">停用</button></div>'; }).join('') : '<div class="muted" style="margin-top:6px">還沒有綁定手機</div>') +
+        '<div style="margin-top:8px">可打卡地點:' + (ss.map(function (x) { return '<label style="display:inline-block;margin-right:12px"><input type="checkbox" style="width:auto" data-sp="' + i + '" value="' + esc(x.編號) + '"' + (mine.indexOf(x.編號) >= 0 ? ' checked' : '') + '> ' + esc(x.名稱) + (String(x.範圍公尺) === '0' ? ' (不檢查地點)' : '') + '</label>'; }).join('') || '<span class="muted">無</span>') +
+        ' <button data-sv="' + i + '">儲存地點</button></div></div>';
+    });
+    $('body').innerHTML = h;
+    var staff = j.employees.filter(function (e) { return e.status === '在職'; });
+    if ($('dfsb')) $('dfsb').onclick = function () { boDo('admin_default_site', { id: $('dfs').value }, '預設地點存好了'); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ph]'), function (b) { b.onclick = function () { boDo('admin_phone', { id: b.getAttribute('data-ph'), status: b.getAttribute('data-s') }, b.getAttribute('data-s') === '核准' ? '核准了' : '已停用'); }; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-sv]'), function (b) { b.onclick = function () {
+      var i = b.getAttribute('data-sv'), ids = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-sp="' + i + '"]'), function (c) { if (c.checked) ids.push(c.value); });
+      boDo('admin_staff_sites', { name: staff[i].name, sites: ids }, '地點存好了');
+    }; });
+  } else {
+    var d = j.dsettings, ok = j.dsessions.filter(function (x) { return x.status === '完整'; }), sum = ok.reduce(function (a, x) { return a + x.pay; }, 0);
+    h += '<div class="card"><h2>營養師設定</h2><label>每場薪資 (元,只影響之後完成的場次)</label><input id="dp" type="number" value="' + esc(d.每場薪資) + '">' +
+      '<label>地點範圍 (公尺)</label><input id="dr" type="number" value="' + esc(d.範圍公尺) + '"><label>定位誤差最多 (公尺)</label><input id="da" type="number" value="' + esc(d.最大誤差公尺) + '">' +
+      '<button class="p" id="dset">儲存</button></div>' +
+      '<div class="card"><h2>打卡地點</h2>' + (j.sites.length ? '<table>' + j.sites.map(function (x, i) {
+        return '<tr><td>' + esc(x.名稱) + '<div class="muted">' + esc(x.緯度) + ', ' + esc(x.經度) + ' / ' + esc(x.狀態) + '</div></td><td><button data-sst="' + i + '">' + (x.狀態 === '啟用' ? '停用' : '啟用') + '</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">還沒有地點</p>') +
+      '<h2 style="margin-top:14px">新增地點</h2><input id="sn" placeholder="地點名稱"><input id="sg" placeholder="座標 (Google 地圖複製):24.15925, 120.4735" style="margin-top:8px"><button class="p" id="sadd">新增</button></div>' +
+      '<div class="card"><h2>' + esc(j.month) + ' 場次</h2>' + (j.dsessions.length ? '<table>' + j.dsessions.map(function (x) {
+        return '<tr><td>' + esc(x.date.slice(5)) + ' ' + esc(x.name) + '</td><td>' + (x.inAt ? x.inAt.slice(11, 16) : '-') + ' - ' + (x.outAt ? x.outAt.slice(11, 16) : '-') + '</td><td>' + (x.status === '完整' ? x.pay : '<span class="err">' + esc(x.status) + '</span>') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月還沒有場次</p>') +
+      '<p><b>完整 ' + ok.length + ' 場,共 ' + sum + ' 元</b></p><p class="muted">補打卡、取消打卡請在電腦的薪資視窗操作。</p></div>';
+    $('body').innerHTML = h;
+    $('dset').onclick = function () { boDo('admin_dsettings', { 每場薪資: $('dp').value, 範圍公尺: $('dr').value, 最大誤差公尺: $('da').value }, '存好了'); };
+    $('sadd').onclick = function () {
+      var t = $('sg').value; if (t.indexOf('°') >= 0) { toastBo('請貼小數座標 (Google 地圖按右鍵第一行那組)', true); return; }
+      var n = t.match(/-?[0-9]+(?:[.][0-9]+)?/g); if (!n || n.length !== 2) { toastBo('座標看不懂', true); return; }
+      boDo('admin_site', { name: $('sn').value.trim(), lat: n[0], lng: n[1] }, '地點新增好了');
+    };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-sst]'), function (b) { b.onclick = function () { var x = j.sites[b.getAttribute('data-sst')]; boDo('admin_site', { id: x.編號, status: x.狀態 === '啟用' ? '停用' : '啟用' }, '改好了'); }; });
+  }
+}
+
+// ───────── 主管 / 老闆:看其他人的紀錄 (只能看) ─────────
+function srcLabel(s) {
+  s = String(s || '');
+  if (s === '本人打卡') return '電腦';
+  if (s.indexOf('手機打卡') === 0) return ('手機 ' + s.slice(4)).trim();
+  return s;
+}
+function renderView() {
+  $('body').innerHTML = '<div class="card muted">讀取中…</div>';
+  call('view_month', { month: S.month, target: S.vt || '' }).then(function (j) {
+    S.vt = j.target;
+    var days = {};
+    j.punches.forEach(function (p) {
+      var d = p.at.slice(0, 10); days[d] = days[d] || { i: '', is: '', o: '', os: '', live: [] };
+      var t = p.at.slice(11, 16);
+      if (p.kind === '上班' && (!days[d].i || t < days[d].i)) { days[d].i = t; days[d].is = srcLabel(p.source); }
+      if (p.kind === '下班' && (!days[d].o || t > days[d].o)) { days[d].o = t; days[d].os = srcLabel(p.source); }
+      if (p.kind === '直播') days[d].live.push(t + (/主管|老闆/.test(p.source || '') ? ' (' + srcLabel(p.source) + ')' : ''));
+    });
+    var keys = Object.keys(days).sort();
+    var h = '<div class="card"><label>看誰的紀錄</label><select id="vp">' + j.people.map(function (x) {
+      return '<option value="' + esc(x.name) + '"' + (x.name === j.target ? ' selected' : '') + '>' + esc(x.name) + ' (' + esc(x.role) + (S.role === '老闆' ? ',' + esc(x.company || '黑白馬') : '') + (x.status === '在職' ? '' : ',已停用') + ')</option>'; }).join('') + '</select>' +
+      '<div class="top" style="margin-top:12px"><button id="pv">上個月</button><b>' + esc(j.month) + '</b><button id="nx">下個月</button></div>' +
+      '<h2 style="margin-top:14px">上下班</h2>' + (keys.length ? '<table><tr><th>日期</th><th>上班</th><th>下班</th><th>直播</th></tr>' + keys.map(function (d) {
+        var x = days[d];
+        return '<tr><td>' + d.slice(5) + '</td><td>' + (x.i || '-') + '<div class="muted">' + esc(x.is) + '</div></td><td>' + (x.o || '-') + '<div class="muted">' + esc(x.os) + '</div></td><td>' + (x.live.length ? x.live.length + ' 場<div class="muted">' + esc(x.live.sort().join(' ')) + '</div>' : '') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月沒有打卡紀錄</p>') +
+      (j.trips && j.trips.length ? '<h2 style="margin-top:16px">公差 (當天不計上下班)</h2><table>' + j.trips.map(function (t) {
+        var map = t.lat ? ' <a href="' + ['https:', '', 'www.google.com', 'maps?q=' + t.lat + ',' + t.lng].join('/') + '" target="_blank" rel="noopener">看地圖</a>' : '';
+        return '<tr><td>' + esc(t.date.slice(5)) + '</td><td>' + esc(t.dest) + map + '<div class="muted">' + (t.lat ? '位置 ' + esc(t.lat) + ', ' + esc(t.lng) + ' (誤差約 ' + esc(t.acc) + ' 公尺) ' + esc(t.at.slice(11, 16)) : esc(t.source || '')) + '</div></td>' +
+          (S.role === '老闆' ? '<td><button data-tc="' + esc(t.id) + '">取消</button></td>' : '') + '</tr>'; }).join('') + '</table>' : '') +
+      '<h2 style="margin-top:16px">請假</h2>' + (j.leaves.length ? '<table><tr><th>日期</th><th>假別</th><th>時間</th></tr>' + j.leaves.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).map(function (l) {
+        return '<tr><td>' + l.date.slice(5) + '</td><td>' + esc(l.type) + '<div class="muted">' + esc(l.reason) + '</div></td><td>' + esc(l.start) + '-' + esc(l.end) + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月沒有請假</p>') +
+      (j.sessions ? '<h2 style="margin-top:16px">營養師場次</h2>' + (j.sessions.length ? '<table><tr><th>日期</th><th>到場/完成</th><th>金額</th></tr>' + j.sessions.map(function (x) { return '<tr><td>' + esc(x.date.slice(5)) + '<div class="muted">' + esc(x.site) + '</div></td><td>' + (x.inAt ? x.inAt.slice(11, 16) : '-') + ' - ' + (x.outAt ? x.outAt.slice(11, 16) : '-') + '</td><td>' + (x.status === '完整' ? x.pay : '<span class="err">' + esc(x.status) + '</span>') + '</td></tr>'; }).join('') + '</table><p><b>共 ' + j.count + ' 場,' + j.total + ' 元</b></p>' : '<p class="muted">這個月還沒有場次</p>') : '') +
+      (j.changes.length ? '<h2 style="margin-top:16px">被修改過的紀錄</h2><table>' + j.changes.map(function (c) {
+        return '<tr><td>' + esc(c.at.slice(5, 16)) + '<div class="muted">' + esc(c.by) + '</div></td><td>' + esc(c.kind) + ' ' + esc(c.target) + '<div class="muted">' + esc(c.before) + ' → ' + esc(c.after) + ' / ' + esc(c.reason) + '</div></td></tr>'; }).join('') + '</table>' : '') + '</div>';
+    $('body').innerHTML = h;
+    if (S.role === '老闆') {
+      var more = document.createElement('div'); more.className = 'card';
+      more.innerHTML = '<h2>全部異動與登入紀錄 (只有老闆看得到)</h2><button id="ax">本月全部人的異動紀錄</button> <button id="al">最近 100 筆登入紀錄</button><div id="ao" style="margin-top:10px"></div>';
+      $('body').appendChild(more);
+      $('ax').onclick = function () {
+        bo('admin_export', { month: S.month }).then(function (e) {
+          $('ao').innerHTML = e.changes.length ? '<table>' + e.changes.slice().reverse().map(function (c) { return '<tr><td>' + esc(c.時間.slice(5, 16)) + '<div class="muted">' + esc(c.主管) + '</div></td><td>' + esc(c.員工) + ' ' + esc(c.種類) + ' ' + esc(c.對象) + '<div class="muted">' + esc(c.改前) + ' → ' + esc(c.改後) + ' / ' + esc(c.原因) + '</div></td></tr>'; }).join('') + '</table>' : '<p class="muted">這個月沒有異動</p>';
+        }).catch(function (e) { $('ao').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
+      };
+      $('al').onclick = function () {
+        bo('admin_logins', {}).then(function (e) {
+          $('ao').innerHTML = '<table>' + e.logins.map(function (x) { return '<tr><td>' + esc(x.at.slice(5, 16)) + '</td><td>' + esc(x.name) + '</td><td>' + (x.result === '失敗' ? '<span class="err">失敗</span>' : esc(x.result)) + '<div class="muted">' + esc(x.device === '網頁' ? '手機網頁' : '電腦 ' + x.device.slice(0, 8)) + '</div></td></tr>'; }).join('') + '</table>';
+        }).catch(function (e) { $('ao').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; });
+      };
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tc]'), function (b) { b.onclick = function () {
+      var why = prompt('取消這筆公差,原因?'); if (!why) return;
+      bo('admin_trip_cancel', { id: b.getAttribute('data-tc'), reason: why }).then(function () { renderView(); }).catch(function (e) { alert(e.message); });
+    }; });
+    $('vp').onchange = function () { S.vt = $('vp').value; renderView(); };
+    $('pv').onclick = function () { S.month = shift(S.month, -1); renderView(); };
+    $('nx').onclick = function () { S.month = shift(S.month, 1); renderView(); };
+  }).catch(function (e) { $('body').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+}
+
+// ───────── 主管代打卡 (老闆指定的主管):幫忘記帶手機的同事打卡,紀錄顯示「主管核准打卡」 ─────────
+function renderProxy(msg, cls) {
+  $('body').innerHTML = '<div class="card muted">讀取中…</div>';
+  call('proxy_state', {}).then(function (j) {
+    var nowT = j.now.slice(11, 16);
+    var h = '<div class="card"><h2>主管代打卡 / 補打卡</h2><p class="muted">同事忘記帶手機、手機壞了,或前幾天忘記打卡,由你幫他打。可以選這個月的任何一天、自己填時間;紀錄會寫是你打的,並留下原因,老闆看得到。</p>' +
+      '<label>幫誰打卡</label><select id="px">' + j.people.map(function (x) { return '<option value="' + esc(x.name) + '"' + (x.name === S.pxWho ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+      '<div class="row"><div><label>日期</label><input id="pd" type="date" min="' + esc(j.monthStart) + '" max="' + esc(j.today) + '" value="' + esc(S.pxDate && S.pxDate >= j.monthStart && S.pxDate <= j.today ? S.pxDate : j.today) + '"></div>' +
+      '<div><label>時間</label><input id="pt" type="time" value="' + esc(nowT) + '"></div></div>' +
+      '<div id="pxd" class="muted" style="margin-top:6px"></div>' +
+      '<label>原因 (一定要寫)</label><input id="pr" placeholder="例如:忘記帶手機、昨天忘記打下班卡">' +
+      '<div class="row"><div><button class="p" id="pb1">打上班卡</button></div><div><button class="p" id="pb2">打下班卡</button></div></div>' +
+      '<button class="p" id="pb3" style="background:#7c3aed;margin-top:8px">登記這天有直播 (一場)</button>' +
+      '<div class="' + (cls || 'muted') + '" id="pm" style="margin-top:10px">' + esc(msg || '') + '</div></div>';
+    $('body').innerHTML = h;
+    var show = function () {
+      var x = j.people.filter(function (p) { return p.name === $('px').value; })[0], d = $('pd').value;
+      var list = x ? x.today.filter(function (t) { return t.at.slice(0, 10) === d; }) : [];
+      $('pxd').textContent = (d === j.today ? '今天' : d.slice(5)) + (list.length ? '已有:' + list.map(function (t) { return t.kind + ' ' + t.at.slice(11, 16); }).join('、') : '還沒有打卡紀錄');
+      if (d !== j.today && $('pt').value === nowT) $('pt').value = '';
+    };
+    $('px').onchange = show; $('pd').onchange = show; show();
+    var go = function (kind) {
+      var who = $('px').value, why = $('pr').value.trim(), d = $('pd').value, t = $('pt').value;
+      if (!d) { $('pm').className = 'err'; $('pm').textContent = '請選日期'; return; }
+      if (!t) { $('pm').className = 'err'; $('pm').textContent = '請填時間'; return; }
+      if (why.length < 2) { $('pm').className = 'err'; $('pm').textContent = '請寫原因'; return; }
+      var what = kind === '直播' ? '登記「直播」一場' : '打「' + kind + '」卡';
+      if (!confirm('確定幫「' + who + '」在 ' + d + ' ' + t + ' ' + what + '? 紀錄會顯示是 ' + S.name + ' 打的。')) return;
+      $('pb1').disabled = true; $('pb2').disabled = true; $('pb3').disabled = true;
+      S.pxWho = who; S.pxDate = d;
+      var body = { target: who, kind: kind, reason: why };
+      if (!(d === j.today && t === nowT)) { body.date = d; body.time = t; }
+      call('proxy_punch', body).then(function (r) { renderProxy('已幫 ' + r.name + ' ' + (kind === '直播' ? '登記直播' : '打「' + kind + '」卡') + ' ' + r.at.slice(5, 16), 'ok'); })
+        .catch(function (e) { renderProxy(e.message, 'err'); });
+    };
+    $('pb1').onclick = function () { go('上班'); }; $('pb2').onclick = function () { go('下班'); }; $('pb3').onclick = function () { go('直播'); };
+  }).catch(function (e) { $('body').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+}
+
+// ───────── 主管:授權一般員工的手機 (主管自己和其他主管的手機只有老闆能授權) ─────────
+function renderSvPhones(msg, cls) {
+  $('body').innerHTML = '<div class="card muted">讀取中…</div>';
+  call('sv_phones', {}).then(function (j) {
+    var h = '<div class="card"><h2>員工手機授權</h2><p class="muted">員工第一次在手機綁定後會出現在這裡,確認是本人的手機再按「核准」。換手機:核准新的,舊的自動停用。主管 (包含你自己) 的手機只有老闆能授權。</p><div class="' + (cls || 'muted') + '">' + esc(msg || '') + '</div></div>';
+    j.people.forEach(function (e) {
+      h += '<div class="card"><b>' + esc(e.name) + '</b>' + (e.phones.length ? e.phones.map(function (x) {
+        return '<div style="margin-top:8px">' + esc(x.status) + (x.status === '待核准' && e.phones.some(function (y) { return y.status === '核准'; }) ? ' <b class="err">(換手機申請)</b>' : '') + ' <b>' + esc(x.info || '(沒有機型資料)') + '</b><div class="muted">裝置碼 ' + esc(x.code) + ' / 登記 ' + esc((x.at || '').slice(5, 16)) + (x.last ? ' / 最後用 ' + esc(x.last.slice(5, 16)) : '') + '</div>' +
+          (x.status === '待核准' ? '<button data-svp="' + esc(x.id) + '" data-s="核准">核准</button> ' : '') + '<button data-svp="' + esc(x.id) + '" data-s="停用">停用</button></div>'; }).join('') : '<div class="muted" style="margin-top:6px">還沒有綁定手機</div>') + '</div>';
+    });
+    $('body').innerHTML = h;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-svp]'), function (b) {
+      b.onclick = function () {
+        var st = b.getAttribute('data-s');
+        if (st === '停用' && !confirm('確定停用這支手機?他就不能用它打卡了')) return;
+        call('sv_phone_set', { id: b.getAttribute('data-svp'), status: st }).then(function () { renderSvPhones(st === '核准' ? '核准了' : '已停用', 'ok'); }).catch(function (e) { renderSvPhones(e.message, 'err'); });
+      };
+    });
+  }).catch(function (e) { $('body').innerHTML = '<div class="card err">' + esc(e.message) + '</div>'; });
+}
+function shift(m, n) { var y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + n; y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return y + '-' + ('0' + (mo + 1)).slice(-2); }
+
+// ───────── 公司電腦用網頁打卡 (不用裝程式) ─────────
+function pcId() {
+  var id = store('punch.pcid');
+  if (!id) { id = 'pc-'; var a = new Uint8Array(12); crypto.getRandomValues(a); for (var i = 0; i < a.length; i++) id += ('0' + a[i].toString(16)).slice(-2); store('punch.pcid', id); }
+  return id;
+}
+function pcCall(action, body) {
+  return new Promise(function (resolve, reject) {
+    var p = { action: action, deviceId: pcId() };
+    for (var k in body) p[k] = body[k];
+    google.script.run.withSuccessHandler(function (t) {
+      var j; try { j = JSON.parse(t); } catch (e) { return reject(new Error('雲端回應看不懂')); }
+      if (!j.ok) return reject(new Error(j.message || '失敗'));
+      resolve(j);
+    }).withFailureHandler(function () { reject(new Error('連不上雲端,請確認網路')); }).webCall(JSON.stringify(p));
+  });
+}
+function renderPc(msg, cls) {
+  $('app').innerHTML = '<h1>公司電腦打卡</h1><div class="card muted">讀取中…</div>';
+  pcCall('pc_hello', {}).then(function (j) {
+    var h = '<h1>公司電腦打卡</h1><div class="card">';
+    if (j.status === '未登記') {
+      h += '<p>這台電腦還沒有登記。幫它取個名字,送出後等老闆核准。</p><label>電腦名字</label><input id="pl" placeholder="例如:台中櫃台"><button class="p" id="pr">登記這台電腦</button>';
+    } else if (j.status === '待核准') {
+      h += '<div class="box">已送出登記,等老闆核准後就能打卡。核准後按重新整理。</div><button class="p" id="prf">重新整理</button>';
+    } else if (j.status === '停用') {
+      h += '<div class="box">這台電腦已被停用,請跟老闆說。</div>';
+    } else {
+      h += '<label>姓名</label><select id="pn">' + j.people.map(function (x) { return '<option>' + esc(x.name) + '</option>'; }).join('') + '</select>' +
+        '<label>密碼</label><input id="pp" type="password" autocomplete="off">' +
+        '<div class="row"><div><button class="p" id="pb1">上班打卡</button></div><div><button class="p" id="pb2">下班打卡</button></div></div>';
+    }
+    h += '<div class="' + (cls || 'muted') + '" id="pm" style="margin-top:10px;white-space:pre-wrap">' + esc(msg || '') + '</div></div>' +
+      '<p class="muted" style="text-align:center"><a href="#" id="pback">這不是公司電腦,回到一般登入</a></p>';
+    $('app').innerHTML = h;
+    $('pback').onclick = function (e) { e.preventDefault(); store('punch.pcmode', null); renderLogin(''); };
+    if ($('pr')) $('pr').onclick = function () {
+      $('pr').disabled = true;
+      pcCall('pc_register', { label: $('pl').value.trim() }).then(function () { renderPc('已送出登記,請等老闆核准', 'ok'); }).catch(function (e) { renderPc(e.message, 'err'); });
+    };
+    if ($('prf')) $('prf').onclick = function () { renderPc(); };
+    var go = function (kind) {
+      var pin = $('pp').value;
+      if (!pin) { $('pm').className = 'err'; $('pm').textContent = '請輸入密碼'; return; }
+      $('pb1').disabled = true; $('pb2').disabled = true;
+      pcCall('pc_punch', { name: $('pn').value, pin: pin, kind: kind }).then(function (r) {
+        renderPc($('pn').value + ' ' + kind + '打卡成功 ' + r.at.slice(11, 16), 'ok');
+        setTimeout(function () { if ($('pm') && $('pm').className === 'ok') renderPc(); }, 5000);   // 5 秒後清掉畫面,不留給下一個人
+      }).catch(function (e) { renderPc(e.message, 'err'); });
+    };
+    if ($('pb1')) { $('pb1').onclick = function () { go('上班'); }; $('pb2').onclick = function () { go('下班'); }; $('pp').onkeydown = function (e) { if (e.key === 'Enter') go('上班'); }; }
+  }).catch(function (e) { $('app').innerHTML = '<h1>公司電腦打卡</h1><div class="card err">' + esc(e.message) + '</div>'; });
+}
+
+// ───────── 啟動:公司電腦直接進打卡;記住的手機直接登入;否則登入畫面 (帶出上次的姓名) ─────────
+function start() {
+  if (store('punch.pcmode') === '1') { renderPc(); return; }
+  var a = null; try { a = JSON.parse(store('punch.auth') || 'null'); } catch (e) { a = null; }
+  try {   // 掃 QR 進來的網址帶 ?q=地點編號;讀完就從網址拿掉,重新整理不會再打一次卡
+    var m = location.search.match(/[?&]q=([0-9a-zA-Z]{4,20})/);
+    if (API && m) { S.qr = m[1]; history.replaceState(null, '', location.pathname); }
+  } catch (e) { S.qr = ''; }
+  if (S.qr && a && a.name && a.token) { S.name = a.name; S.dtoken = a.token; S.role = ''; qrGo('自動'); return; }   // 記得這支手機:一趟就打完
+  if (a && a.name && a.token) {
+    $('app').innerHTML = '<h1>飲美科妍打卡系統</h1><div class="card muted">登入中…</div>';
+    S.name = a.name; S.dtoken = a.token;
+    call('login', {}).then(function (j) {
+      S.annual = j.annual || null; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; bump();
+      enterApp(j.role);
+    }).catch(function (e) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin(e.message); });
+    return;
+  }
+  renderLogin('');
+}
+start();
+</script></body></html>
