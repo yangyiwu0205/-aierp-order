@@ -73,7 +73,7 @@ function doLogin() {
 }
 
 function enterApp(role) { if (S.qr && (role === '員工' || role === '主管')) return qrFirst(); if (role === '營養師') renderDt(); else if (role === '老闆') renderBo(); else renderMain(); }
-// ───────── 掃牆上的 QR:開起來就直接打卡,上班下班由雲端判斷 ─────────
+// ───────── 掃牆上的 QR:開起來就直接打卡,掃一次換一次 (上班 → 下班 → 又回來上班 → 下班),由雲端判斷 ─────────
 function qrCard(html, color) {
   $('app').innerHTML = '<div class="top"><h1>' + esc(S.name) + '</h1></div><div class="card" style="text-align:center;padding:28px 16px;border-top:8px solid ' + color + '">' + html + '</div>' +
     '<button id="qmain" style="width:100%">看我的紀錄、請假、其他打卡</button>';
@@ -92,6 +92,20 @@ function qrFail(m) {
   qrCard('<div style="font-size:26px;font-weight:700;color:#b91c1c">還沒打到卡</div><p style="white-space:pre-wrap">' + esc(m) + '</p><button class="p" id="qre">再試一次</button>', '#b91c1c');
   $('qre').onclick = function () { qrGo('自動'); };
 }
+/** 打好了:上班綠色、下班藍色,一眼看得出是哪一種。判斷反了可以當場按「不對」改過來 (時間不變) */
+function qrDone(r) {
+  var on = r.kind === '上班', other = on ? '下班' : '上班', c = on ? '#15803d' : '#1d4ed8';
+  qrCard('<div style="font-size:64px;line-height:1;color:' + c + '">✔</div><div style="font-size:30px;font-weight:700;margin-top:10px;color:' + c + '">' +
+    (r.already ? '剛剛打過' + esc(r.kind) + '卡了' : r.flipped ? '改成' + esc(r.kind) + '了' : esc(r.kind) + '打卡成功') + '</div><div style="font-size:44px;font-weight:700;margin:8px 0">' + esc(r.at.slice(11, 16)) + '</div><div class="muted">' + esc(r.site) + '</div>' +
+    (r.already ? '<p class="muted">這次沒有再記一筆。</p><button class="p" id="qo" style="font-size:20px;padding:16px;background:' + (on ? '#1d4ed8' : '#15803d') + '">我現在就要打' + other + '</button>' :
+      '<p class="muted">' + (on ? '要離開時再掃一次,就是下班。' : '之後又回來 (加班、請假回來),再掃一次就是上班。') + '</p>' + (r.id ? '<button id="qf" style="width:100%">不對,我這次是' + other + '</button>' : '')) +
+    '<div class="err" id="qe"></div>', c);
+  if ($('qo')) $('qo').onclick = function () { qrGo(other); };
+  if ($('qf')) $('qf').onclick = function () {
+    $('qf').disabled = true; $('qe').textContent = '';
+    call('ph_flip', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo(), id: r.id }).then(qrDone).catch(function (e) { if ($('qe')) { $('qe').textContent = e.message; $('qf').disabled = false; } });
+  };
+}
 function qrGo(kind) {
   qrCard('<div style="font-size:22px">打卡中,請稍等…</div><p class="muted">正在確認你在公司 (第一次請按「允許」位置)</p>', '#2563eb');
   var geo = '';
@@ -99,12 +113,14 @@ function qrGo(kind) {
     return call('ph_punch', { deviceId: phoneId(), fp: phoneFp(), info: phoneInfo(), kind: kind, site: S.qr, lat: g.lat, lng: g.lng, acc: g.acc });
   }).then(function (r) {
     if (r.ask) {
-      qrCard('<div style="font-size:22px;font-weight:700">你今天還沒打過上班卡</div><p>現在 ' + esc(r.now.slice(11, 16)) + ',這次是要打:</p><button class="p" id="qa1" style="font-size:22px;padding:18px">上班</button><button class="p" id="qa2" style="font-size:22px;padding:18px;background:#15803d">下班</button><p class="muted">早上忘了打上班卡的,這裡按「下班」,再請主管補上班卡。</p>', '#d97706');
+      var l = r.last, big = 'style="font-size:22px;padding:18px;background:';
+      var a1 = '<button class="p" id="qa1" ' + big + '#15803d">上班' + (l ? ' (又回來上班)' : '') + '</button>', a2 = '<button class="p" id="qa2" ' + big + '#1d4ed8">下班' + (l ? ' (要離開了)' : '') + '</button>';
+      qrCard('<div style="font-size:22px;font-weight:700">' + (l ? '你今天 ' + esc(l.at.slice(11, 16)) + ' 打過下班了' : '你今天還沒打過上班卡') + '</div><p>現在 ' + esc(r.now.slice(11, 16)) + ',這次是要打:</p>' + (l ? a2 + a1 : a1 + a2) +
+        (l ? '' : '<p class="muted">早上忘了打上班卡的,這裡按「下班」,再請主管補上班卡。</p>'), '#d97706');
       $('qa1').onclick = function () { qrGo('上班'); }; $('qa2').onclick = function () { qrGo('下班'); };
       return;
     }
-    qrCard('<div style="font-size:64px;line-height:1;color:#15803d">✔</div><div style="font-size:30px;font-weight:700;margin-top:10px">' + (r.already ? '已經打過' : '') + esc(r.kind) + (r.already ? '卡了' : '打卡成功') + '</div><div style="font-size:44px;font-weight:700;margin:8px 0">' + esc(r.at.slice(11, 16)) + '</div><div class="muted">' + esc(r.site) + '</div>' +
-      (r.kind === '上班' ? '<p class="muted">下班離開前再掃一次就好。</p>' : ''), '#15803d');
+    qrDone(r);
   }).catch(function (e) {
     if (S.dtoken && e.message.indexOf('登入已失效') === 0) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin('請重新登入一次'); return; }
     if (S.dtoken && e.message.indexOf('請先設定你自己的新密碼') === 0) { S.force = true; start(); return; }   // 要先換密碼:設好會接著打卡
