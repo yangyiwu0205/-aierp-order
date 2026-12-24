@@ -341,6 +341,17 @@ async function refreshData(force) {
   useCust(); softRender();
   pullOrders().catch(() => {});
 }
+/* 開著也會自己更新：每 5 分鐘、切回來時問一次，有新的才下載（使用者 2026-12-23） */
+let AUTO_AT = Date.now();
+async function autoData(gap) {
+  if (document.hidden || !navigator.onLine || !PIN || !SNAP || STOCKSYNC || Date.now() - AUTO_AT < gap) return;
+  if (!document.getElementById('sheet').classList.contains('hide')) return;      // 視窗開著：等關掉
+  AUTO_AT = Date.now();
+  const v = (await call('ver')).data, have = LS.get('ver', {});
+  if (v.snap !== have.snap || v.hist !== have.hist) await refreshData();
+}
+document.addEventListener('visibilitychange', () => { autoData(60e3).catch(() => {}); });
+setInterval(() => { autoData(5 * 60e3).catch(() => {}); }, 60e3);
 function useSnap(s) {
   SNAP = s; BYSKU = {}; BYBC = {};
   s.items.forEach(it => {
@@ -1457,8 +1468,23 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 7e492c56c0）
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// 離線快取：沒訊號也能打開這一頁（網站版 c0a5629eb9）
+// 有新版自己換上（使用者 2026-12-23）：切回來、開著每 10 分鐘問一次；1 分鐘沒碰、沒開視窗、沒在打字才換。抄貨單、客戶都存在手機，換版不會不見
+if ('serviceWorker' in navigator) {
+  let old = !!navigator.serviceWorker.controller;
+  let reg = null, asked = Date.now(), fresh = false, touched = 0;
+  const ask = (gap) => { if (reg && !document.hidden && Date.now() - asked > gap) { asked = Date.now(); reg.update().catch(() => {}); } };
+  const swap = () => {
+    if (!fresh || document.hidden || Date.now() - touched < 60e3 || SELM || STOCKSYNC || SYNCING) return;
+    if (!document.getElementById('sheet').classList.contains('hide') || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || document.getElementById('q').value) return;
+    fresh = false; location.reload();
+  };
+  ['pointerdown', 'keydown'].forEach((e) => addEventListener(e, () => { touched = Date.now(); }, { passive: true, capture: true }));
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (old) { fresh = true; swap(); } old = true; });
+  document.addEventListener('visibilitychange', () => { swap(); ask(60e3); });
+  setInterval(() => { swap(); ask(10 * 60e3); }, 30e3);
+  navigator.serviceWorker.register('sw.js').then((r) => { reg = r; }).catch(() => {});
+}
 </script>
 </body>
 </html>

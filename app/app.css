@@ -59,3 +59,33 @@ li{margin:9px 0}
 #scan p{color:#fff;text-align:center;margin:12px}
 #scan button{margin:0 16px calc(20px + env(safe-area-inset-bottom));font-size:21px}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:30;background:#16202c;color:#fff;border-radius:12px;padding:14px;text-align:center}
+.where{color:var(--blue);font-weight:700;overflow-wrap:anywhere}
+.where.no,.none{color:var(--red)}
+.row .where{text-align:right}
+.dot.wait{background:#a15c00}
+.card h3{margin:0 0 8px;font-size:20px}
+.lt{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.lt .t,.log .t{flex:1;min-width:0}
+.slot{display:flex;gap:8px;align-items:center;border:2px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px;margin-bottom:8px}
+.slot b{flex:1;font-size:23px}
+.slot.on{border-color:var(--blue);background:#eaf2fb}
+.whs,.sels{display:flex;gap:10px;margin-top:10px}
+.whs button,.sels select{flex:1;min-width:0;font:inherit;font-size:21px;font-weight:700;padding:14px 10px;border-radius:12px}
+.whs button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.sels select{border:2px solid var(--line);background:#fff;color:var(--ink)}
+.sels select:disabled,button:disabled{opacity:.5}
+.lgo{font-size:21px;padding:17px}
+.stick{position:sticky;bottom:calc(84px + env(safe-area-inset-bottom));z-index:4;box-shadow:0 4px 14px #0004}
+.red{color:var(--red);border-color:var(--red)}
+.btn{display:block;text-align:center;border:1px solid var(--line);background:#fff;border-radius:12px;padding:13px 18px;font-weight:600}
+.logs{margin-top:14px}
+.log{display:flex;gap:10px;align-items:flex-start;border-top:1px solid var(--line);padding:10px 0}
+.log img{width:64px;height:64px;object-fit:cover;border-radius:8px}
+.log .msg{margin:6px 0 0}
+.log .msg button{display:block;margin-top:8px}
+.st{flex:none;font-weight:700;font-size:16px}
+.st.ok{color:var(--green)}.st.bad{color:var(--red)}.st.wait{color:#a15c00}
+.lh{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 4px 10px;font-size:20px}
+.it.on{border:2px solid var(--blue);background:#eaf2fb}
+.ck{flex:none;width:38px;height:38px;border:2px solid var(--line);border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700;color:var(--blue);background:#fff}
+#scan p{font-size:21px;font-weight:700}
