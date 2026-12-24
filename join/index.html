@@ -1,0 +1,89 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>員工資料填寫</title><style>
+*{box-sizing:border-box}body{margin:0;font:18px/1.6 "PingFang TC","Microsoft JhengHei",sans-serif;background:#eef2f1;color:#1c2b27;padding-bottom:150px}
+header{background:#0f6b56;color:#fff;padding:18px 16px}header h1{font-size:23px;margin:0}header div{font-size:16px;opacity:.95}
+main{max-width:620px;margin:0 auto;padding:12px}.c{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px}
+h2{font-size:20px;margin:0 0 4px;color:#0f6b56}label.t{display:block;font-weight:700;margin:14px 0 4px}.s{font-size:15px;color:#5b6b66}
+input[type=text],input[type=tel],select{width:100%;font-size:19px;padding:12px;border:1.5px solid #b9c7c2;border-radius:10px;background:#fff;color:inherit}
+input:focus,select:focus{outline:3px solid #9fd8c8;border-color:#0f6b56}.r{display:flex;gap:8px}.r>*{flex:1;min-width:0}
+button{font:inherit;font-weight:700;border-radius:12px;padding:13px 16px;border:1.5px solid #0f6b56;background:#fff;color:#0f6b56;cursor:pointer}button.p{background:#0f6b56;color:#fff}
+.k{display:flex;align-items:center;gap:10px;padding:10px 0;font-size:18px}.k input{width:24px;height:24px;flex:none}
+.ph{border:2px dashed #9db3ab;border-radius:12px;padding:12px;margin-top:12px;text-align:center}.ph.ok{border:2px solid #0f6b56;background:#effaf6}.ph img{max-width:100%;max-height:190px;border-radius:8px;display:block;margin:8px auto}
+.w{color:#b45309;font-size:15.5px}.e{background:#fff7ed;border:1.5px solid #fdba74;border-radius:12px;padding:14px}
+footer{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #cdd8d4;padding:8px 12px calc(10px + env(safe-area-inset-bottom))}footer .in{max-width:620px;margin:0 auto}footer .r button{padding:13px 8px}
+#st{font-size:15px;text-align:center;min-height:25px}.dep{border-top:1px solid #dde5e2;margin-top:12px;padding-top:4px}ol{margin:8px 0;padding-left:22px;font-size:16px}
+.big{text-align:center;padding:36px 16px}</style></head><body><header><h1>員工資料填寫</h1><div id="who"></div></header><main id="m"><div class="c big">讀取中…</div></main><div id="ft"></div>
+<script>
+'use strict';
+var API='https://script.google.com/macros/s/AKfycbzMO6tdisIVQ_YXzcQiTbAqSCYttkIxpaS2z18ES6TWW73ce1GN4QRAHQYbKI3C_vkUgA/exec';
+if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname))API='/cloud';
+var $=function(i){return document.getElementById(i)},esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';'})};
+var F={},HAVE={},PIC={},ID='',SEC='',KEY,AUTH,dirty=false,saving=null,timer=0,sent=false,busyPic=0;
+var DOCS=['身分證正面','身分證反面','存摺封面'],enc=new TextEncoder();
+function sha(s){return crypto.subtle.digest('SHA-256',enc.encode(s))}
+function b64(u){var s='';for(var i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)}
+async function seal(t){var iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},KEY,enc.encode(t))),o=new Uint8Array(12+c.length);o.set(iv);o.set(c,12);return b64(o)}
+async function unseal(b){var s=atob(b),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},KEY,u.subarray(12)))}
+async function call(op,b){var r;try{r=await fetch(API,{method:'POST',body:JSON.stringify(Object.assign({action:'join',op:op,id:ID,auth:AUTH},b||{}))})}catch(e){throw new Error('網路不通，還沒存到。請確認網路後再按「先存起來」')}
+ var j;try{j=JSON.parse(await r.text())}catch(e){throw new Error('雲端忙碌中，請再按一次「先存起來」')}if(!j.ok)throw new Error(j.message||'沒有存到');return j}
+function stop(t){$('m').innerHTML='<div class="c big">'+t+'</div>';$('ft').innerHTML=''}
+function idOk(v){var m=/^([A-Z])([1289A-D])(\d{8})$/.exec(v);if(!m)return false;var n='ABCDEFGHJKLMNPQRSTUVXYWZIO'.indexOf(m[1])+10,d=/\d/.test(m[2])?+m[2]:m[2].charCodeAt(0)-65,s=Math.floor(n/10)+n%10*9+d*8;for(var i=0;i<7;i++)s+=+m[3][i]*(7-i);return (s+ +m[3][7])%10===0}
+function get(p){return p.split('.').reduce(function(o,k){return o==null?'':o[k]},F)}
+function set(p,v){var a=p.split('.'),o=F;for(var i=0;i<a.length-1;i++)o=o[a[i]]=o[a[i]]||(/^\d+$/.test(a[i+1])?[]:{});o[a[a.length-1]]=v}
+function inp(p,l,o){o=o||{};return '<label class="t" for="'+p+'">'+l+(o.s?' <span class="s">'+o.s+'</span>':'')+'</label><input id="'+p+'" data-f="'+p+'" type="'+(o.tel?'tel':'text')+'" value="'+esc(get(p))+'" maxlength="'+(o.n||60)+'" placeholder="'+(o.h||'')+'" autocomplete="off">'}
+function birth(p,l){var v=(get(p)||'').split('-'),q=(get(p+'Parts')||[]),y=v[0]?v[0]-1911:q[0]||'',m=v[1]?+v[1]:+q[1]||0,d=v[2]?+v[2]:+q[2]||0,op=function(n,s,u){for(var h='<option value="">'+u+'</option>',i=1;i<=n;i++)h+='<option value="'+i+'"'+(i===s?' selected':'')+'>'+i+' '+u+'</option>';return h};
+ return '<label class="t">'+l+'</label><div class="r" data-b="'+p+'"><input type="tel" inputmode="numeric" maxlength="3" placeholder="民國年" aria-label="民國年" value="'+esc(y)+'"><select aria-label="月">'+op(12,m,'月')+'</select><select aria-label="日">'+op(31,d,'日')+'</select></div>'}
+function radio(p,a){return a.map(function(x){return '<label class="k"><input type="radio" name="'+p+'" data-r="'+p+'" value="'+x[0]+'"'+(get(p)===x[0]?' checked':'')+'>'+x[1]+'</label>'}).join('')}
+function missing(){var m=[],n=function(p,l){if(!String(get(p)||'').trim())m.push(l)};
+ if(F.self){if(F.bank||F.bankNo||F.branch||F.bankCode){n('bank','銀行名稱');n('bankNo','銀行帳號')}if(F.depWant==='yes'&&(F.deps||[]).some(function(d){return !d||!d.name||!d.relation||!d.idNo||!d.birth}))m.push('眷屬資料');if(!F.agree)m.push('看過個資說明');n('sign','簽名');return m}
+ n('name','姓名');n('idNo','身分證字號');n('birth','出生日期');n('mobile','手機');n('regAddr','戶籍地址');if(!F.sameAddr)n('addr','通訊地址');
+ n('em.0.name','緊急聯絡人姓名');n('em.0.rel','緊急聯絡人關係');n('em.0.tel','緊急聯絡人電話');n('bank','銀行名稱');n('bankNo','銀行帳號');
+ n('depWant','眷屬加保');if(F.depWant==='yes'){var ds=(F.deps||[]).filter(function(d){return d&&d.name});if(!ds.length||ds.some(function(d){return !d.relation||!d.idNo||!d.birth}))m.push('眷屬資料')}
+ n('penWant','勞退自提');if(F.penWant==='yes'&&!F.pen)m.push('勞退自提幾 %');
+ DOCS.forEach(function(k){if(!HAVE[k])m.push(k+'照片')});if(!F.agree)m.push('看過個資說明');n('sign','簽名');return m}
+function doc(k){var ok=HAVE[k];return '<div class="ph'+(ok?' ok':'')+'"><b>'+k+(ok?' ✓ 已存好':'')+'</b>'+(PIC[k]?'<img alt="" src="'+PIC[k]+'">':ok?'<div class="s">照片已經存好了</div>':'')+'<div style="margin-top:8px"><button type="button" data-d="'+k+'">'+(ok?'重新拍':'拍照或選照片')+'</button></div></div>'}
+function draw(){
+ $('who').textContent=(F.company||'')+(F.company&&F.name?'　':'')+(F.name||'');F.em=F.em||[];F.deps=F.deps||[];
+ var deps='';if(F.depWant==='yes'){if(!F.deps.length)F.deps.push({});deps=F.deps.map(function(d,i){return '<div class="dep"><b>眷屬 '+(i+1)+'</b>'+inp('deps.'+i+'.name','姓名',{n:20})+inp('deps.'+i+'.relation','跟你的關係',{h:'配偶、父母、子女',n:10})+inp('deps.'+i+'.idNo','身分證字號',{n:10})+birth('deps.'+i+'.birth','出生日期')+'<div style="margin-top:10px"><button type="button" data-x="'+i+'">拿掉這位</button></div></div>'}).join('')+(F.deps.length<6?'<div style="margin-top:14px"><button type="button" id="addDep">＋ 再加一位</button></div>':'')}
+ $('m').innerHTML=(sent?'<div class="c" style="background:#e3f6ee"><b>✓ 已經交給公司了</b><div class="s">還要補資料或修改，直接改就好，會自動存起來，公司看得到。</div></div>':F.self?'<div class="c"><b>只填要改的就好</b>，沒填的維持公司原本的資料。填好按「交給公司」，公司看過才會改。</div>':'<div class="c">不用一次填完。手邊沒有的先跳過，按「先存起來」，之後點<b>同一個連結</b>就能接著填。<div class="w">這個連結只給你一個人用，請不要轉傳。</div></div>')+
+ '<div class="c"><h2>1. 個人資料</h2>'+inp('name','姓名',{n:20})+inp('idNo','身分證字號',{n:10,s:'外籍請填居留證號碼'})+'<div class="w" id="idW"></div>'+birth('birth','出生日期')+inp('mobile','手機',{tel:1,n:20})+inp('tel','家裡電話',{tel:1,n:20,s:'沒有可不填'})+inp('line','LINE ID',{s:'可不填'})+inp('regAddr','戶籍地址',{n:120,s:'身分證背面的地址'})+
+ '<label class="k"><input type="checkbox" data-c="sameAddr"'+(F.sameAddr?' checked':'')+'>現在住的地方就是戶籍地址</label>'+(F.sameAddr?'':inp('addr','通訊地址',{n:120,s:'現在住的地方'}))+'</div>'+
+ '<div class="c"><h2>2. 緊急聯絡人</h2><div class="s">請填家人或朋友，不要填自己</div>'+inp('em.0.name','第一位姓名',{n:20})+inp('em.0.rel','跟你的關係',{h:'父母、配偶、朋友',n:10})+inp('em.0.tel','電話',{tel:1,n:20})+'<div class="dep"></div>'+inp('em.1.name','第二位姓名',{n:20,s:'可不填'})+inp('em.1.rel','跟你的關係',{n:10})+inp('em.1.tel','電話',{tel:1,n:20})+'</div>'+
+ '<div class="c"><h2>3. 薪水轉帳帳號</h2><div class="s">要你本人的帳戶</div>'+inp('bank','銀行名稱',{h:'例：彰化銀行',n:20})+inp('bankCode','銀行代碼',{tel:1,n:3,s:'3 碼，不知道可不填'})+inp('branch','分行',{n:20,s:'不知道可不填'})+inp('bankNo','帳號',{tel:1,n:20})+doc('存摺封面')+'</div>'+
+ '<div class="c"><h2>4. 身分證照片</h2><div class="s">放平、不要反光，字要看得清楚</div>'+doc('身分證正面')+doc('身分證反面')+'</div>'+
+ '<div class="c"><h2>5. 勞健保、勞退</h2><label class="t">眷屬要不要跟你一起保健保？</label>'+radio('depWant',[['no','不用'],['yes','要']])+deps+
+ '<label class="t">勞退要不要自己多提？</label><div class="s">公司本來就會幫你提 6%，這是從你的薪水另外再存</div>'+radio('penWant',[['no','不用'],['yes','要']])+(F.penWant==='yes'?'<select data-f="pen" aria-label="自提比例"><option value="">選幾 %</option>'+[1,2,3,4,5,6].map(function(i){return '<option value="'+i+'"'+(String(F.pen)===String(i)?' selected':'')+'>'+i+'%</option>'}).join('')+'</select>':'')+'</div>'+
+ '<div class="c"><h2>6. 個人資料說明</h2><ol><li>收集的公司：'+esc(F.company||'本公司')+'。用途是人事管理、發薪水、勞保、健保、勞退、報稅，以及緊急時聯絡家人。</li><li>收集的資料是這一頁填的內容和照片。</li><li>在職期間和離職後法令規定的期間內保存。資料加密後暫存在 Google 雲端，再存進公司系統，只提供給公司承辦人員、往來銀行，以及勞保、健保、稅務等依法申報的機關。</li><li>你可以要求查詢、閱覽、給複本、補充、更正、停止使用或刪除，依法必須保存的除外。</li><li>可以選擇不提供，但缺少必要資料時，公司可能沒辦法幫你加保或發薪水。</li><li>填家人或朋友的資料前，請先讓對方知道。</li></ol>'+
+ '<label class="k"><input type="checkbox" data-c="agree"'+(F.agree?' checked':'')+'>我看過以上說明，資料是我本人填的，內容正確</label>'+inp('sign','簽名',{h:'請打自己的姓名',n:20})+'</div>';
+ $('ft').innerHTML='<footer><div class="in"><div id="st"></div><div class="r"><button type="button" id="sv">先存起來</button><button type="button" class="p" id="go">'+(sent?'再交一次':'填好了，交給公司')+'</button></div></div></footer><input type="file" id="fi" accept="image/*" style="display:none">';
+ checkId();status()}
+function checkId(){var v=F.idNo||'';$('idW').textContent=v&&!idOk(v)?'號碼好像不對，請再看一次':''}
+function status(t){$('st').textContent=t||(busyPic?'照片上傳中，請不要關掉…':saving?'存檔中…':dirty?'還沒存…':(function(n){return n?'✓ 已存好，還缺 '+n+' 項':'✓ 都填好了'})(missing().length))}
+function touch(){dirty=true;status();clearTimeout(timer);timer=setTimeout(function(){save().catch(function(e){status('⚠ '+e.message)})},2500)}
+async function save(submit){clearTimeout(timer);while(saving){try{await saving}catch(e){}}
+ dirty=false;F.missing=missing();
+ saving=(async function(){await call('save',{data:await seal(JSON.stringify(F)),submit:!!submit})})();status();
+ try{await saving}catch(e){dirty=true;throw e}finally{saving=null}if(submit)sent=true;status()}
+function field(t){var d=t.dataset;if(d.f){var v=t.value;if(/idNo$/.test(d.f))v=v.toUpperCase().replace(/\s/g,'');set(d.f,v);if(d.f==='idNo')checkId();return true}
+ var b=t.closest('[data-b]');if(b){var x=b.children,y=+x[0].value,m=+x[1].value,dd=+x[2].value,ok=y>0&&m&&dd,D=ok&&new Date(Date.UTC(y+1911,m-1,dd)),good=ok&&D.getUTCDate()===dd&&D<new Date();set(b.dataset.b,good?D.toISOString().slice(0,10):'');set(b.dataset.b+'Parts',good?null:[x[0].value,x[1].value,x[2].value]);return true}}
+document.addEventListener('input',function(e){if(field(e.target))touch()});
+document.addEventListener('change',function(e){var t=e.target,d=t.dataset;if(t.id==='fi')return pick(t);if(d.r){set(d.r,t.value);redraw();touch()}else if(d.c){F[d.c]=t.checked;if(d.c==='agree')F.signAt=t.checked?new Date().toLocaleDateString('sv-SE'):'';redraw();touch()}else if(field(t))touch()});
+function redraw(){var y=scrollY;draw();scrollTo(0,y)}
+var want='';
+document.addEventListener('click',async function(e){var t=e.target;if(t.dataset.d){want=t.dataset.d;$('fi').value='';$('fi').click()}
+ else if(t.id==='addDep'){F.deps.push({});redraw()}else if(t.dataset.x){F.deps.splice(+t.dataset.x,1);if(!F.deps.length)F.depWant='';redraw();touch()}
+ else if(t.id==='sv'){t.disabled=true;try{await save();var n=missing();alert(n.length?'存好了。\n\n還缺：'+n.join('、')+'\n\n之後點同一個連結就能接著填。':'存好了，全部都填齊了。\n\n請按「填好了，交給公司」。')}catch(x){status('⚠ '+x.message);alert(x.message)}t.disabled=false}
+ else if(t.id==='go'){if(busyPic)return alert('照片還在上傳，請等一下再按');var q=missing();if(q.length&&!confirm('還缺：'+q.join('、')+'\n\n要先交給公司嗎？缺的之後還可以用同一個連結補。'))return;t.disabled=true;try{await save(true);redraw();scrollTo(0,0);alert('已經交給公司了，謝謝你。')}catch(x){status('⚠ '+x.message);alert(x.message);t.disabled=false}}});
+function shrink(file){return new Promise(function(ok,bad){var u=URL.createObjectURL(file),i=new Image();i.onload=function(){var side=1600,q=.82,o;do{var k=Math.min(1,side/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(i.naturalWidth*k);c.height=Math.round(i.naturalHeight*k);var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(i,0,0,c.width,c.height);o=c.toDataURL('image/jpeg',q);side*=.85;q=Math.max(.6,q-.05)}while(o.length>480000);URL.revokeObjectURL(u);ok(o)};i.onerror=function(){bad(new Error('這張照片打不開，請重新拍一張'))};i.src=u})}
+async function pick(t){var f=t.files[0],k=want;if(!f)return;busyPic++;status();try{var im=await shrink(f);await call('file',{kind:k,data:await seal(im)});HAVE[k]=1;PIC[k]=im}catch(x){alert(k+'沒有存到：'+x.message);return}finally{busyPic--;status()}
+ redraw();try{await save()}catch(x){status('⚠ '+x.message)}}
+addEventListener('beforeunload',function(e){if(dirty||saving||busyPic){e.preventDefault();e.returnValue=''}});
+addEventListener('hashchange',function(){location.reload()});
+document.addEventListener('visibilitychange',function(){if(document.hidden&&dirty)save().catch(function(){})});
+(async function(){var h=/^#([0-9a-f]{16})\.([\w-]{32})$/.exec(location.hash);if(!h)return stop('連結不完整。<br>請用公司傳給你的連結再點一次。');
+ if(!window.crypto||!crypto.subtle)return stop('這個瀏覽器太舊，不能安全地傳資料。<br>請換一支手機或更新後再開。');
+ ID=h[1];SEC=h[2];AUTH=Array.from(new Uint8Array(await sha('auth:'+SEC))).map(function(b){return ('0'+b.toString(16)).slice(-2)}).join('');
+ KEY=await crypto.subtle.importKey('raw',await sha('key:'+SEC),'AES-GCM',false,['encrypt','decrypt']);
+ try{var j=await call('get');F=JSON.parse(await unseal(j.data));j.files.forEach(function(k){HAVE[k]=1});sent=j.status==='已交出';draw()}catch(e){stop(esc(/網路|忙碌/.test(e.message)?'連不上，請確認網路後重新打開連結。':e.message||'打不開，請跟公司說'))}
+})();
+</script></body></html>

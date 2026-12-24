@@ -125,7 +125,7 @@ function renderForce() {
 }
 function renderMain() {
   $('app').innerHTML = '<div class="top"><h1>' + esc(S.name) + '</h1><button id="out">登出</button></div>' +
-    '<div class="tabs"><button id="t0">打卡</button><button id="t1">請假</button><button id="t2">我的紀錄</button>' + (S.role === '主管' ? '<button id="t3">全部紀錄</button>' : '') + (S.role === '主管' ? '<button id="t5">手機授權</button>' : '') + (S.canProxy ? '<button id="t4">代打卡</button>' : '') + '</div><div id="body"></div>';
+    '<div class="tabs"><button id="t0">打卡</button><button id="t1">請假</button><button id="t2">我的紀錄</button><button id="t6">我的資料</button>' + (S.role === '主管' ? '<button id="t3">全部紀錄</button>' : '') + (S.role === '主管' ? '<button id="t5">手機授權</button>' : '') + (S.canProxy ? '<button id="t4">代打卡</button>' : '') + '</div><div id="body"></div>';
   $('out').onclick = logout;
   if (S.annual) $('app').querySelector('.tabs').insertAdjacentHTML('afterend', '<div class="muted" style="margin:-4px 0 10px">特休剩餘 <b>' + esc(S.annual.remain) + '</b> 天 (本週期應得 ' + esc(S.annual.entitled) + ' 天、已休 ' + esc(S.annual.used) + ' 天' + (S.annual.asOf ? ',' + esc(S.annual.asOf.slice(5)) + ' 更新' : '') + ')</div>');
   $('t0').className = S.tab === 'punch' ? 'on' : ''; $('t1').className = S.tab === 'leave' ? 'on' : ''; $('t2').className = S.tab === 'rec' ? 'on' : '';
@@ -133,9 +133,55 @@ function renderMain() {
   if ($('t5')) { $('t5').className = S.tab === 'svph' ? 'on' : ''; $('t5').onclick = function () { S.tab = 'svph'; renderMain(); }; }
   if ($('t4')) { $('t4').className = S.tab === 'proxy' ? 'on' : ''; $('t4').onclick = function () { S.tab = 'proxy'; renderMain(); }; }
   if ($('t3')) { $('t3').className = S.tab === 'all' ? 'on' : ''; $('t3').onclick = function () { S.tab = 'all'; renderMain(); }; }
+  $('t6').className = S.tab === 'mine' ? 'on' : ''; $('t6').onclick = function () { S.tab = 'mine'; renderMain(); };
   $('t1').onclick = function () { S.tab = 'leave'; renderMain(); };
   $('t2').onclick = function () { S.tab = 'rec'; renderMain(); };
-  if (S.tab === 'punch') renderPh(); else if (S.tab === 'leave') renderLeave(); else if (S.tab === 'all') renderView(); else if (S.tab === 'proxy') renderProxy(); else if (S.tab === 'svph') renderSvPhones(); else renderRec();
+  if (S.tab === 'punch') renderPh(); else if (S.tab === 'leave') renderLeave(); else if (S.tab === 'all') renderView(); else if (S.tab === 'proxy') renderProxy(); else if (S.tab === 'svph') renderSvPhones(); else if (S.tab === 'mine') renderMine(); else renderRec();
+}
+
+// ───────── 我的資料:員工自己改電話、地址、帳號、證件。內容加密,只有公司主機打得開;公司看過才會改進 AIERP ─────────
+var JOIN_URL = 'https://yangyiwu0205.github.io/-aierp-order/join/';
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') JOIN_URL = '/join/';
+function b64(u) { var s = ''; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); }
+function unb64(b) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function hex(u) { var s = ''; for (var i = 0; i < u.length; i++) s += ('0' + u[i].toString(16)).slice(-2); return s; }
+function newMine() {
+  var E = new TextEncoder(), C = crypto.subtle, id = hex(crypto.getRandomValues(new Uint8Array(8))), body = { id: id }, pub;
+  var sec = b64(crypto.getRandomValues(new Uint8Array(24))).split('+').join('-').split('/').join('_');
+  return call('join_self', {}).then(function (j) {
+    return C.importKey('spki', unb64(j.key), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+  }).then(function (k) { pub = k; return C.encrypt({ name: 'RSA-OAEP' }, pub, E.encode(sec)); })
+    .then(function (w) { body.wrap = b64(new Uint8Array(w)); return C.digest('SHA-256', E.encode('auth:' + sec)); })
+    .then(function (h) { body.auth = hex(new Uint8Array(h)); return C.digest('SHA-256', E.encode('key:' + sec)); })
+    .then(function (h) { return C.importKey('raw', h, 'AES-GCM', false, ['encrypt']); })
+    .then(function (k) {
+      var iv = crypto.getRandomValues(new Uint8Array(12));
+      return C.encrypt({ name: 'AES-GCM', iv: iv }, k, E.encode(JSON.stringify({ name: S.name, self: true }))).then(function (c) {
+        var a = new Uint8Array(12 + c.byteLength); a.set(iv); a.set(new Uint8Array(c), 12); body.data = b64(a); return call('join_self', body);
+      });
+    }).then(function () { store('join.' + S.name, id + '.' + sec); return id + '.' + sec; });
+}
+/** 上次填一半的還在就接著填;已經處理完或過期就開新的 */
+function openMine() {
+  var old = store('join.' + S.name), p = old.split('.');
+  if (p.length !== 2) return newMine();
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode('auth:' + p[1])).then(function (h) {
+    return new Promise(function (ok, bad) {
+      var body = { action: 'join', op: 'get', id: p[0], auth: hex(new Uint8Array(h)) };
+      if (!API) return ok(false);
+      fetch(API, { method: 'POST', body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (j) { ok(!!j.ok); }, function () { bad(new Error('連不上雲端,請確認網路')); });
+    });
+  }).then(function (ok) { return ok ? old : newMine(); });
+}
+function renderMine() {
+  $('body').innerHTML = '<div class="card"><h2>我的資料</h2><p>電話、地址、緊急聯絡人、銀行帳號、身分證照片有變動,在這裡改。</p><p class="muted">只填要改的就好,沒填的維持原本。交出後公司看過才會改。</p><button class="p" id="mgo">修改我的資料</button><div class="err" id="me"></div></div>';
+  $('mgo').onclick = function () {
+    $('mgo').disabled = true; $('me').textContent = ''; $('mgo').textContent = '準備中…';
+    openMine().then(function (k) {
+      if (API) { location.href = JOIN_URL + '#' + k; return; }
+      $('body').innerHTML = '<div class="card"><h2>準備好了</h2><a href="' + JOIN_URL + '#' + esc(k) + '" target="_blank" rel="noopener" style="display:block;background:#2563eb;color:#fff;text-align:center;padding:14px;border-radius:10px;text-decoration:none">打開填寫頁</a></div>';
+    }).catch(function (e) { $('me').textContent = e.message; $('mgo').disabled = false; $('mgo').textContent = '修改我的資料'; });
+  };
 }
 
 
