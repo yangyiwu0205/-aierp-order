@@ -27,6 +27,7 @@ header{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid v
 .cust b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cust.none b{color:var(--sub);font-weight:400}
 .crow input[type=date]{width:136px;flex:0 0 auto;padding:7px 8px;font-size:14px}
+.crow input[type=date].notToday{background:#fee2e2;color:var(--bad);font-weight:700}
 .crow select{flex:0 0 auto;width:auto;max-width:96px;padding:7px 6px;font-size:14px}
 .tools{display:flex;gap:6px;margin-top:6px}
 .tools input[type=search]{flex:1;min-width:0;width:auto;font-size:16px}
@@ -223,6 +224,8 @@ const IDB = {
 let SNAP = null, BYSKU = {}, BYBC = {}, HALL = {}, HIST = {}, COSTS = null, showCost = false;
 let CUST = LS.get('cust', null);
 let DAY = today(), MODE = 'recent', LIMIT = 60, ONLINE = navigator.onLine;
+/* 日期怎麼來的：auto 自動帶今天（換日要跟著換）｜user 自己選的（不動它）｜order 打開舊單帶過來的（換客戶就回今天） */
+let DAY_BY = 'auto';
 let ORDERS = LS.get('orders', []);
 /* 多公司：抄貨單開在哪家公司。預設主公司（景麒），要開在別家就用客戶列旁邊的選單改。
  * 雲端資料裡有兩家以上公司才會出現選單；舊的單子沒有公司，一律當主公司。 */
@@ -250,6 +253,14 @@ function syncCo() {
 }
 
 function today() { return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10); }
+function drawDay() { const el = document.getElementById('day'); el.value = DAY; el.classList.toggle('notToday', DAY !== today()); }
+/* 自動帶的日期過了一天就換成今天；有換回 true，畫面由叫的人重畫 */
+function rollDay() {
+  if (DAY_BY !== 'auto' || DAY === today()) return false;
+  DAY = today(); drawDay(); syncCo();
+  return true;
+}
+const rollTxt = () => '日期已換成今天 ' + md(DAY);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = v => v == null || v === '' || isNaN(v) ? '—' : '$' + (Math.round(v * 100) / 100).toLocaleString('zh-TW');
 const numTxt = v => v == null ? '—' : (Math.round(v * 100) / 100).toLocaleString('zh-TW');
@@ -321,7 +332,7 @@ async function logIn() { await call('login', { name: WHO.name, id: WHO.id, ip: a
 async function boot() {
   document.getElementById('login').classList.add('hide');
   document.getElementById('app').classList.remove('hide');
-  document.getElementById('day').value = DAY;
+  rollDay(); drawDay();
   drawCust(); updateCart(); setNet(navigator.onLine);
   if (LOCM) MODE = 'all';
   drawLocBtn();
@@ -379,7 +390,7 @@ function curOrder(create) {
   }
   return o;
 }
-function touch(o) { o.upd = Date.now(); o.dirty = true; saveOrders(); clearTimeout(touch.t); touch.t = setTimeout(syncNow, 4000); }
+function touch(o) { o.upd = Math.max(Date.now(), (Number(o.upd) || 0) + 1); o.dirty = true; saveOrders(); clearTimeout(touch.t); touch.t = setTimeout(syncNow, 4000); }
 
 /* ---------------- 上傳／下載 ---------------- */
 let SYNCING = false;
@@ -422,20 +433,29 @@ async function stockSync() {
 }
 async function syncNow(manual) {
   if (SYNCING) return;
-  const pend = ORDERS.filter(o => o.dirty);
-  if (!pend.length) { if (manual) { toast('全部都已上傳'); pullOrders().catch(() => {}); } return; }
+  const pend = ORDERS.filter(o => o.dirty && !o.clash), wait = ORDERS.filter(o => o.clash).length;      // 兩邊都改過、還沒選用哪一份的先不送
+  if (!pend.length) { if (manual) { toast(wait ? `有 ${wait} 張在別的裝置也改過，請到抄貨紀錄打開來選` : '全部都已上傳'); pullOrders().catch(() => {}); } return; }
   SYNCING = true;
   try {
     const sent = pend.map(o => ({ id: o.id, date: o.date, cust: o.cust, sales: o.sales, note: o.note, items: o.items, upd: o.upd, del: !!o.del, fin: o.fin || 0, co: o.co || '' }));
     const r = (await call('syncOrders', { orders: sent, dev: deviceName() })).data;
+    let clash = 0;
     r.forEach(x => {
       const o = ORDERS.find(y => y.id === x.id); if (!o) return;
+      if (x.stale) {      // 雲端那份比較新，這次沒有存進去：手機這份留著，讓人選
+        clash++; o.no = x.no;
+        if (o.del) o.dirty = false; else o.clash = {};
+        return;
+      }
       o.no = x.no; if (x.fin) o.fin = x.fin;
       if (o.upd === x.upd) o.dirty = false;      // 上傳途中又改過的，下次再送
     });
     ORDERS = ORDERS.filter(o => !(o.del && !o.dirty));
     saveOrders();
-    if (manual) toast(`已上傳 ${r.length} 張`);
+    if (clash) {
+      toast(`⚠ 有 ${clash} 張在別的裝置改過，這支手機剛才改的沒有存進去，請到抄貨紀錄打開來選`);
+      pullOrders().catch(() => {});      // 把雲端那份抓下來給人比對
+    } else if (manual) toast(`已上傳 ${r.length} 張`);
   } catch (e) {
     if (manual) toast(e.net ? '還是沒有網路，有網路會自動上傳' : '上傳失敗：' + e.message);
   } finally { SYNCING = false; }
@@ -450,7 +470,7 @@ async function pullOrders() {
     const i = ORDERS.findIndex(o => o.id === c.id);
     if (i < 0) { if (!c.del) ORDERS.push(Object.assign(c, { dirty: false })); return; }
     const o = ORDERS[i];
-    if (o.dirty) return;
+    if (o.dirty) { if (o.clash) { if (o.id === view && o.clash.upd !== c.upd) redraw = true; o.clash = c; } return; }
     if (c.del) { ORDERS.splice(i, 1); if (o.id === view) gone = true; }
     else if (c.upd >= o.upd) { if (o.id === view && c.upd > o.upd) redraw = true; Object.assign(o, c, { dirty: false }); }
   });
@@ -460,10 +480,34 @@ async function pullOrders() {
   if (gone) { closeSheet(); render(); toast('這張單已經在別的手機刪除了'); }
   else if (redraw) openOrder(view);
 }
+/* 同一張單兩台都改過：選用這支手機的，或改用雲端那份 */
+function clashHtml(o, mine) {
+  const c = o.clash; if (!c) return '';
+  const sum = !c.id ? '雲端那份還沒抓到，有網路時按「抄貨紀錄 → 跟雲端對一次」'
+    : c.del ? '雲端那份：已刪除'
+    : '雲端那份：' + (c.items.map(x => `${esc(x.name)} × ${esc(x.n)}${x.q === '' || x.q == null ? '' : '（' + money(Number(x.q)) + '）'}`).join('、') || '沒有品項')
+      + (c.note ? '｜備註：' + esc(c.note) : '');
+  return `<div class="last" style="background:#fee2e2;color:#991b1b"><b>⚠ 這張在別的裝置改過，這支手機改的還沒有存進去</b>
+    <div>${sum}</div><div>下面是這支手機的內容</div>
+    ${c.id ? `<div class="row">${mine ? '<button class="pri" onclick="pickClash(true)">用這支手機的</button>' : ''}<button onclick="pickClash(false)">改用雲端那份</button></div>` : ''}</div>`;
+}
+function pickClash(keepMine) {
+  const o = ORD, c = o.clash; if (!c || !c.id) return;
+  if (!confirm(keepMine ? '用這支手機的內容蓋掉雲端那份？' : '改用雲端那份？這支手機改的會不見。')) return;
+  delete o.clash;
+  if (keepMine) { o.upd = Math.max(Number(o.upd) || 0, Number(c.upd) || 0); touch(o); syncNow(); return openOrder(o.id); }
+  if (c.del) { ORDERS = ORDERS.filter(x => x !== o); saveOrders(); return closeSheet(); }
+  Object.assign(o, c, { dirty: false }); saveOrders(); render(); openOrder(o.id);
+}
 window.addEventListener('online', () => { setNet(true); syncNow(); });
 window.addEventListener('offline', () => setNet(false));
 setInterval(() => { if (ORDERS.some(o => o.dirty)) syncNow(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+/* 隔天才切回來：日期換成今天。視窗開著就等關掉（closeSheet 會換） */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !document.getElementById('sheet').classList.contains('hide') || !rollDay()) return;
+  softRender(); updateCart(); toast(rollTxt());
+});
 
 /* ---------------- 客戶、日期 ---------------- */
 function drawCust() {
@@ -487,12 +531,13 @@ function drawCustList() {
 function setCust(k, name) {
   const c = SNAP && SNAP.customers.find(x => x.k === k);
   dropDraft(k);
+  if (DAY_BY === 'order' && !(CUST && CUST.k === k)) DAY_BY = 'auto';      // 看完舊單換別的客戶：下面 closeSheet 會換回今天
   CUST = k ? { k, n: c ? c.n || c.s : name || k } : null;
   LS.set('cust', CUST);
   closeSheet(); drawCust();
   MODE = 'recent'; useCust(); LIMIT = 60; syncCo(); render(); updateCart();
 }
-function setDay(d) { DAY = d || today(); document.getElementById('day').value = DAY; syncCo(); render(); updateCart(); }
+function setDay(d) { DAY = d || today(); DAY_BY = DAY === today() ? 'auto' : 'user'; drawDay(); syncCo(); render(); updateCart(); }
 
 /* ---------------- 列表 ---------------- */
 function drawChips() {
@@ -659,6 +704,7 @@ function addItem(sku, fromSheet) {
   const nIn = box && box.querySelector('input.n'), pIn = box && box.querySelector('input.p');
   const n = nIn ? nIn.value : defQty(it), p = pIn ? pIn.value : defPrice(it);
   if (!(Number(n) > 0)) { toast('請先輸入數量'); if (nIn) nIn.focus(); return; }
+  const rolled = !inOrder(sku) && rollDay();      // 更新原本那張單的品項就不換日，免得兩天各一筆
   const o = curOrder(true), ex = o.items.find(x => x.code === sku);
   const dup = !ex && shippedRecently(sku);
   if (dup && !confirm(`⚠ 可能重複出貨
@@ -670,8 +716,8 @@ ${dup}（AIERP 銷貨紀錄）
   else o.items.push({ code: sku, name: it.n + (it.sp ? ' ' + it.sp : ''), unit: it.u, n, q: p });
   delete DRAFT[sku];
   touch(o);
-  if (el) el.outerHTML = card(it);
-  toast(`已抄：${it.n} × ${n}${ONLINE ? '' : '（離線，先存手機）'}`);
+  if (rolled) render(); else if (el) el.outerHTML = card(it);
+  toast(`已抄：${it.n} × ${n}${ONLINE ? '' : '（離線，先存手機）'}${rolled ? '｜' + rollTxt() : ''}`);
   if (fromSheet) closeSheet();
 }
 function openItem(sku) {
@@ -821,20 +867,20 @@ async function toggleCost() {
 function totals(o) {
   let t = 0, c = 0, n = 0, cMissing = false;
   (o ? o.items : []).forEach(x => { const k = Number(x.n) || 0, p = Number(x.q) || 0, cc = COSTS && COSTS[x.code]; t += p * k; n += k; if (cc == null) cMissing = true; else c += cc * k; });
-  return { total: t, qty: n, cost: c, profit: t - c, margin: t > 0 && COSTS ? Math.round((t - c) / t * 1000) / 10 : null, cMissing };
+  return { total: t, qty: n, cost: c, profit: cMissing ? null : t - c, margin: !cMissing && t > 0 && COSTS ? Math.round((t - c) / t * 1000) / 10 : null, cMissing };
 }
 function updateCart() {
   const el = document.getElementById('cart'), o = curOrder();
   if (!o || !o.items.length) return el.classList.add('hide');
   const s = totals(o);
   el.classList.remove('hide');
-  document.getElementById('cartT').innerHTML = `${MULTI() ? esc(coName(o.co)) + '｜' : ''}${esc(o.cust.n)}｜${md(o.date)} 抄 ${o.items.length} 項｜${money(s.total)}<span class="cst">｜毛利 ${mgTxt(s.margin)}</span><br><span style="font-size:12px;opacity:.8">${o.dirty ? '⏳ 存在手機，等上傳' : '✓ 已上傳 ' + esc(o.no)}</span>`;
+  document.getElementById('cartT').innerHTML = `${MULTI() ? esc(coName(o.co)) + '｜' : ''}${esc(o.cust.n)}｜${md(o.date)} 抄 ${o.items.length} 項｜${money(s.total)}<span class="cst">｜毛利 ${COSTS && s.cMissing ? '—（成本不全）' : mgTxt(s.margin)}</span><br><span style="font-size:12px;opacity:.8">${o.clash ? '⚠ 別的裝置也改過，點進來選' : o.dirty ? '⏳ 存在手機，等上傳' : '✓ 已上傳 ' + esc(o.no)}</span>`;
 }
 function openOrder(id) {
   const o = id ? ORDERS.find(x => x.id === id) : curOrder();
   if (!o) return toast('這個客戶這天還沒抄貨');
   if (id) { CO = coOf(o); drawCo(); }
-  if (id && (o.cust.k !== (CUST && CUST.k) || o.date !== DAY)) { dropDraft(o.cust.k); CUST = o.cust; LS.set('cust', CUST); DAY = o.date; document.getElementById('day').value = DAY; drawCust(); useCust(); render(); }
+  if (id && (o.cust.k !== (CUST && CUST.k) || o.date !== DAY)) { dropDraft(o.cust.k); CUST = o.cust; LS.set('cust', CUST); if (o.date !== DAY) { DAY = o.date; DAY_BY = DAY === today() ? 'auto' : 'order'; } drawDay(); drawCust(); useCust(); render(); }
   const s = totals(o), mine = o.sales === WHO.name;
   // 同一張單原地重畫（刪品項、改數量、同步完）就停在原本的位置，不要跳回最上面
   const pnl = document.getElementById('panel');
@@ -842,6 +888,7 @@ function openOrder(id) {
   openSheet(`<h2><span>${esc(o.cust.n)}｜${dayTxt(o.date)}</span><button class="ghost" onclick="closeSheet()">關閉</button></h2>
     <div class="code">${o.no ? '單號 ' + esc(o.no) : '還沒有單號（上傳後產生）'}｜${esc(o.sales)}｜<span class="badge ${o.dirty ? 'wait' : 'ok'}">${o.dirty ? '存在手機，等上傳' : '已上傳'}</span>｜${o.fin ? '<span class="badge ok">已按完成，公司會收到 LINE</span>' : '<span class="badge wait">還沒按完成，公司不知道</span>'}${o.ship ? '｜<span class="badge ok">已出貨完成 ' + shipTxt(o.ship) + '</span>' : ''}</div>
     ${mine ? '' : '<div class="last">這張是 ' + esc(o.sales) + ' 抄的，只能看</div>'}
+    ${clashHtml(o, mine)}
     ${MULTI() ? `<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><label style="white-space:nowrap">開單公司</label>
       <select ${mine ? '' : 'disabled'} onchange="setOrderCo(this.value)">${COMPANIES().map(c => `<option value="${esc(c.k)}" ${coOf(o) === c.k ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></div>` : ''}
     <textarea rows="2" style="margin-top:8px" placeholder="備註（交期、運費…）" ${mine ? '' : 'disabled'} oninput="ORD.note=this.value;touch(ORD)">${esc(o.note)}</textarea>
@@ -876,11 +923,14 @@ function openOrder(id) {
 function finishOrder() {
   const o = ORD;
   if (!o.items.length) return toast('這張單沒有品項');
+  const noQty = o.items.filter(x => !Number(x.n));      // 抄入後把數量清掉沒重打：不擋會以 0 上傳
+  if (noQty.length) return alert('還沒送出，這些品項沒有數量，請補數量或刪掉：' + String.fromCharCode(10) + noQty.map(x => x.name).join(String.fromCharCode(10)));
   const dup = o.items.map(x => shippedRecently(x.code)).filter(Boolean);
   if (dup.length && !confirm(`⚠ 這些品項這客戶 3 天內 AIERP 已經出過貨：
 ${dup.join(String.fromCharCode(10))}
 
 確定沒有重複，要送出嗎？`)) return;
+  if (o.clash) return toast('這張在別的裝置改過，請先選要用哪一份');
   o.fin = o.fin || Date.now(); touch(o);
   closeSheet(); syncNow(true);
   toast('已完成，公司會收到 LINE 通知' + (ONLINE ? '' : '（現在沒網路，有網路才會送出）'));
@@ -939,6 +989,7 @@ function setQ(i, k, v) {
 }
 function delQ(i) { ORD.items.splice(i, 1); touch(ORD); render(); openOrder(ORD.id); }
 function delOrder() {
+  if (ORD.clash) return toast('這張在別的裝置改過，請先選要用哪一份');
   if (!confirm(`刪除 ${ORD.cust.n} ${md(ORD.date)} 這張抄貨單？`)) return;
   ORD.del = true; ORD.items = []; touch(ORD); closeSheet(); render(); toast('已刪除');
 }
@@ -971,7 +1022,7 @@ async function excel(mode) {
   const o = ORD; if (!o.items.length) return toast('這張單沒有品項');
   toast('產生 Excel 中，約 10 秒…');
   try {
-    const quote = { id: o.no, customer: o.cust.n, note: o.note, items: o.items.map(x => ({ tab: 'erp', code: x.code, name: x.name, q: x.q, n: x.n })) };
+    const quote = { id: o.no, date: o.date, doc: '訂貨單', customer: o.cust.n, note: o.note, items: o.items.map(x => ({ tab: 'erp', code: x.code, name: x.name, q: x.q, n: x.n })) };
     const r = await call('excel', { quote, mode, who: { name: o.sales } });
     const bin = atob(r.data.b64), arr = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
@@ -1015,7 +1066,7 @@ function openOrders() {
         return `<div class="ord ${cur ? 'cur' : ''}" onclick="openOrder('${o.id}')">
           <div style="display:flex;gap:8px;align-items:center"><b style="flex:1">${esc(o.cust.n)}</b><span>${money(s.total)}</span></div>
           <div class="code" style="display:flex;gap:6px;align-items:center"><span style="flex:1">${MULTI() ? esc(coName(o.co)) + '｜' : ''}${o.items.length} 項｜數量 ${numTxt(s.qty)}${OFILTER === 'all' ? '｜' + esc(o.sales) : ''}${o.no ? '｜' + esc(o.no) : ''}</span>
-            <span class="badge ${o.dirty ? 'wait' : 'ok'}">${o.dirty ? '待上傳' : '已上傳'}</span>${o.fin ? '' : '<span class="badge wait">未按完成</span>'}${o.ship
+            <span class="badge ${o.dirty ? 'wait' : 'ok'}">${o.clash ? '⚠ 要選用哪一份' : o.dirty ? '待上傳' : '已上傳'}</span>${o.fin ? '' : '<span class="badge wait">未按完成</span>'}${o.ship
               ? '<span class="badge ok">已出貨 ' + shipTxt(o.ship) + '</span>'
               : (o.no && o.fin ? `<button class="ghost" style="padding:2px 8px;font-size:12px" onclick="event.stopPropagation();markShipped('${o.id}',true)">出貨完成</button>` : '')}</div></div>`;
       }).join('');
@@ -1029,7 +1080,7 @@ async function refreshOrders() {
 }
 
 function openSheet(html) { document.getElementById('panel').innerHTML = html; document.getElementById('sheet').classList.remove('hide'); document.getElementById('panel').scrollTop = 0; }
-function closeSheet() { stopCam(); if (typeof BATCH !== 'undefined') BATCH = null; document.getElementById('sheet').classList.add('hide'); render(); updateCart(); }
+function closeSheet() { stopCam(); if (typeof BATCH !== 'undefined') BATCH = null; document.getElementById('sheet').classList.add('hide'); const rolled = rollDay(); render(); updateCart(); if (rolled) toast(rollTxt()); }
 
 /* ---------------- 📦 調庫位（2026-12-08 使用者：手機即時調庫位，跟抄貨一樣離線先存、有網路再上傳，記每次移動和經手人） ----------------
  * 每搬一次記一筆（L 開頭的本機ID）存在手機 locq，馬上在手機上改給你看；有網路就上傳，
@@ -1482,7 +1533,7 @@ else if (PIN && WHO.name) { boot(); logIn().catch(() => {}); }
 else showLogin();
 </script>
 <script>
-// 離線快取：沒訊號也能打開這一頁（網站版 ca5d873a83）
+// 離線快取：沒訊號也能打開這一頁（網站版 1abb78bb96）
 // 有新版自己換上（使用者 2026-12-23）：切回來、開著每 10 分鐘問一次；1 分鐘沒碰、沒開視窗、沒在打字才換。抄貨單、客戶都存在手機，換版不會不見
 if ('serviceWorker' in navigator) {
   let old = !!navigator.serviceWorker.controller;
