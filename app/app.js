@@ -21,7 +21,7 @@
   const IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   const ANDROID = /Android/.test(ua);
   const INSTALLED = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  const S = { tab: 'find', q: '', snap: null, news: null, show: 30, at: 0, moved: false };
+  const S = { tab: 'find', q: '', snap: null, news: null, show: 30, at: 0, moved: false, seen: 0 };
 
   let toastT;
   const say = (t) => {
@@ -49,26 +49,30 @@
   const kget = (k) => kv('readonly', (s) => s.get(k));
   const kset = (k, v) => kv('readwrite', (s) => s.put(v, k));
   const kclear = () => kv('readwrite', (s) => s.clear());
+  const kclearKeep = () => kv('readwrite', (s) => { s.delete(IDBKeyRange.upperBound('lph:', true)); return s.delete(IDBKeyRange.lowerBound('lph;')); });   // 只留還沒上傳的庫位照片（lph: 開頭）
 
-  // 登出或被停用：手機裡存的庫存、新品也清掉
-  async function wipe() {
+  // 登出或被停用：手機裡存的庫存、新品也清掉。keep＝被停用：還沒上傳的庫位先留著，同一個人重新開通再補傳
+  async function wipe(keep) {
+    const left = L.leave(keep);                                          // 要在刪掉 tok、me 之前
     ['tok', 'me', 'seen', 'asked'].forEach(LS.del);
-    S.snap = null; S.news = null; L.wipe();
-    await kclear();
+    S.snap = null; S.news = null; running = null; L.wipe();          // running：讓下一個登入的人馬上重新抓
+    await (left ? kclearKeep() : kclear());
     native?.clear?.();
   }
 
   async function call(a, arg = {}) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 45000);
+    const tok = LS.get('tok') || '';
     let j;
     try {
       // text/plain：Google 不收預檢請求
       const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ page: 'app', a, tok: LS.get('tok') || '', ...arg }), signal: ac.signal });
+        body: JSON.stringify({ page: 'app', a, tok, ...arg }), signal: ac.signal });
       j = await r.json();
     } catch { throw new Error('連不上網路，請稍後再試'); } finally { clearTimeout(t); }
+    if ((LS.get('tok') || '') !== tok) throw new Error('這支手機已經登出');   // 等的時候登出或換人了：晚到的資料不能再寫回手機
     if (j.ok) return j.data ?? true;
-    if (j.err === 'OUT' && LS.get('tok')) { await wipe(); join(j.msg); }
+    if (j.err === 'OUT' && LS.get('tok')) { await wipe(true); join(j.msg); }
     throw new Error(j.msg || j.err || '出了點問題，請再試一次');
   }
 
@@ -91,7 +95,8 @@
   }
 
   function join(msg) {
-    shell(`${msg ? `<div class="msg bad">${esc(msg)}</div>` : ''}<div class="card"><h2>第一次使用</h2>
+    const left = LS.get('locleft')?.moves.length;
+    shell(`${msg ? `<div class="msg bad">${esc(msg)}</div>` : ''}${left ? `<div class="msg">還有 ${left} 筆庫位沒上傳，先留在這支手機。同一個人重新開通會自動補傳，換別人開通就會清掉。</div>` : ''}<div class="card"><h2>第一次使用</h2>
       <div>請輸入公司給你的 8 位數開通碼，只要輸入這一次。</div>
       <input class="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" aria-label="開通碼">
       <div id="jm"></div><button class="pri w" id="go">開始使用</button></div>`);
@@ -103,6 +108,7 @@
       try {
         const d = await call('join', { code, ua: native ? '安卓 APP' : IOS ? 'iPhone' : ANDROID ? '安卓網頁' : '電腦' });
         LS.set('tok', d.tok); LS.set('me', { name: d.name, cost: d.cost, loc: d.loc, vapid: d.vapid });
+        if (!L.resume()) await kclear();
         start();
       } catch (e) { bad(e.message); b.disabled = false; b.textContent = '開始使用'; }
     };
@@ -133,6 +139,7 @@
   const pic = (k, h, cls = 'ph') => (h ? `<div class="${cls}" data-pic="${esc(k)}" data-h="${esc(h)}">…</div>` : `<div class="${cls}">沒有照片</div>`);
   const unseen = () => (S.news?.list ?? []).filter((x) => x.t > (LS.get('seen') || 0)).length;
 
+  let findT;                                       // 打字後延遲搜尋；換頁要取消（route）
   function frame() {
     const n = unseen(), loc = S.tab === 'loc', find = S.tab === 'find' || loc;
     $('#app').innerHTML = `<header><div class="bar"><b>景麒查貨</b><button id="set">設定</button></div>
@@ -148,10 +155,9 @@
     if (S.tab === 'set') return settings();
     if (S.tab === 'loc1') return;                 // 內容由 loc.js 畫
     const q = $('#q');
-    let t;
     const run = () => { S.q = q.value; S.show = 30; list(); };
-    q.oninput = () => { clearTimeout(t); t = setTimeout(run, 200); };
-    $('#ff').onsubmit = (e) => { e.preventDefault(); clearTimeout(t); run(); q.blur(); };
+    q.oninput = () => { S.q = q.value; S.show = 30; clearTimeout(findT); findT = setTimeout(list, 200); };   // 字先記住，換頁回來才不會少字
+    $('#ff').onsubmit = (e) => { e.preventDefault(); clearTimeout(findT); run(); q.blur(); };
     $('#cam').onclick = scan;
     list();
   }
@@ -232,7 +238,7 @@
   }
 
   function news() {
-    const m = $('#m'), seen = LS.get('seen') || 0, l = S.news?.list;
+    const m = $('#m'), seen = S.seen, l = S.news?.list;   // 用進這一頁時的時間，背景重畫「新」才不會不見
     if (!l) { m.innerHTML = '<div class="empty">正在下載新品…</div>'; return; }
     if (!l.length) { m.innerHTML = '<div class="empty">目前沒有新品</div>'; return; }
     m.innerHTML = l.map((x) => `<div class="card">${pic('N:' + x.id, x.p, 'big')}<h2>${x.t > seen ? '<span class="new">新</span>' : ''}${esc(x.title)}</h2>
@@ -242,7 +248,7 @@
     $$('.eye').forEach((b) => reveal(b, `成本<b>$${esc(b.dataset.c)}</b>`, b));
     pics();
     const t = Math.max(...l.map((x) => x.t));
-    if (t > seen) { LS.set('seen', t); native?.seen?.({ t }); $('.dot')?.remove(); }
+    if (t > (LS.get('seen') || 0)) { LS.set('seen', t); native?.seen?.({ t }); $('[data-t="news"] .dot')?.remove(); }
   }
 
   // --- 照片：捲到才抓，一次抓一批縮圖；大張的先顯示縮圖再換清楚的 ---
@@ -320,11 +326,19 @@
       return rd.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv)))).getText();
     };
   }
+  let camAsk = null;                               // 正在等相機打開的那一次；擋連按
   /** 開相機掃：onCode(條碼) 回一句話＝顯示出來、相機不關繼續掃；沒回＝關掉 */
   async function scanCam({ tip = '把條碼對準紅線', stop: quit = '取消', onCode, onEnd }) {
+    if (camAsk || $('#scan')) return;
+    const me = camAsk = { left: false };
+    const free = () => { if (camAsk === me) camAsk = null; };
+    const leave = () => { me.left = true; free(); };                    // 等的時候換頁：這次不算，新的一頁可以再按
+    addEventListener('hashchange', leave, { once: true });
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } } }); }
-    catch (e) { return say(e.name === 'NotAllowedError' ? '請到手機設定，允許「景麒查貨」使用相機' : '相機打不開，請關掉其他用相機的程式再試'); }
+    catch (e) { return me.left ? undefined : say(e.name === 'NotAllowedError' ? '請到手機設定，允許「景麒查貨」使用相機' : '相機打不開，請關掉其他用相機的程式再試'); }
+    finally { free(); removeEventListener('hashchange', leave); }
+    if (me.left) return stream.getTracks().forEach((t) => t.stop());
     const box = document.createElement('div');
     box.id = 'scan';
     box.innerHTML = '<video playsinline muted autoplay></video><div class="line"></div><p></p><button></button>';
@@ -415,10 +429,10 @@
   function refresh(force, gap = 3 * 60e3) {
     if (running) return running;
     if (!force && Date.now() - S.at < gap) return Promise.resolve();
-    running = (async () => {
+    const job = (async () => {
       try {
         const [me, sn, nw] = await Promise.all([call('me'), call('snap', { ver: S.snap?.ver || '' }), call('news')]);
-        const had = L.on(), fresh = !sn.same || JSON.stringify(nw) !== JSON.stringify(S.news);
+        const had = L.on(), newer = JSON.stringify(nw) !== JSON.stringify(S.news), fresh = !sn.same || newer;
         LS.set('me', me);
         if (!sn.same) { S.snap = sn; kset('snap', sn); }
         S.news = nw; kset('news', nw); S.at = Date.now();
@@ -428,13 +442,13 @@
         if (/^loc/.test(S.tab)) return S.tab === 'loc' && S.q.trim() ? list() : L.redraw();
         if (had !== L.on()) return location.hash.startsWith('#p=') ? route() : frame();   // 剛勾或拿掉「可以調庫位」：下面的按鈕要跟著變
         if (location.hash.startsWith('#p=')) return patch(decodeURIComponent(location.hash.slice(3)));
-        if (S.tab === 'set') return;
+        if (S.tab === 'set' || (S.tab === 'news' && !newer)) return;   // 新品沒變：不重畫，點開的成本才不會被蓋回去
         const y = scrollY;
         if (document.activeElement?.id === 'q') list(); else frame();
         scrollTo(0, y);
-      } finally { running = null; }
+      } finally { if (running === job) running = null; }
     })();
-    return running;
+    return (running = job);
   }
   /** 正在看商品：只換數量、庫位、時間，打開的成本和賣價不動 */
   function patch(k) {
@@ -445,21 +459,24 @@
     $('.asof').outerHTML = asof();
   }
   function route() {
+    clearTimeout(findT);
     if (!LS.get('tok')) return;
     const h = location.hash.slice(1);
     if (h.startsWith('p=')) return detail(decodeURIComponent(h.slice(2)));
     if (h.startsWith('l=') && L.on()) { S.tab = 'loc1'; frame(); return L.open(decodeURIComponent(h.slice(2))); }
     S.tab = h === 'news' || h === 'set' || h === 'loc' && L.on() ? h : 'find';
+    if (S.tab === 'news') S.seen = LS.get('seen') || 0;
     frame(); scrollTo(0, 0);
   }
   const fromNotice = () => native?.launch?.().then((r) => { if (r.news) go('news'); }).catch(() => {});
   const L = window.LOC_UI({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scanCam, find: exact, pic, pics });
   async function start() {
+    const tok = LS.get('tok');
     S.snap = await kget('snap'); S.news = await kget('news');
     route();
     refresh(true).catch((e) => {
-      if (!LS.get('tok')) return;
-      if (S.snap) return say('連不上網路，先顯示上次的庫存');
+      if (LS.get('tok') !== tok) return;
+      if (S.snap) return say(e.message.replace(/，請稍後再試$/, '') + '，先顯示上次的庫存');
       $('#m').innerHTML = `<div class="msg bad">${esc(e.message)}</div><button class="w" id="again">再試一次</button>`;
       $('#again').onclick = () => location.reload();
     });

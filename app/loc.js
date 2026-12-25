@@ -67,8 +67,9 @@ window.LOC_RULE = (() => {
 window.LOC_UI = ({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scanCam, find, pic, pics }) => {
   const R = window.LOC_RULE, DONE = '已套用', BAD = '失敗';
   let Q = LS.get('locq') || [], OVR = LS.get('locovr') || {};       // 我的搬動、主機已改好但庫存資料還沒更新的
-  const phMem = {};
+  const phMem = {}, memOnly = new Set();                              // memOnly：手機存不下、只在記憶體裡的照片，傳完之前 APP 不能關
   const on = () => !!LS.get('me')?.loc;
+  const phErr = {};                                                     // 照片上次為什麼沒傳上去（只記在記憶體）
   const waiting = () => Q.filter((m) => m.st !== DONE && m.st !== BAD);
   const save = () => { LS.set('locq', Q); LS.set('locovr', OVR); badge(); };
   const item = (k) => S.snap?.items.find((x) => x.k === k);
@@ -93,21 +94,29 @@ window.LOC_UI = ({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scan
   const pack = ({ id, t, sku, name, act, from, to }) => ({ id, t, sku, name, act, from, to });
   function sync() {
     if (!on()) return Promise.resolve();
-    return (busy ??= run().finally(() => { busy = null; }));
+    if (!busy) { const job = run().finally(() => { if (busy === job) busy = null; }); busy = job; }
+    return busy;
   }
   async function run() {
     const seen = new Set(Q.map((m) => m.id));
     const got = (r) => r.forEach((x) => { const m = Q.find((y) => y.id === x.id); if (m && x.st !== '沒收到') { m.up = 1; m.st = x.st; m.err = x.err; } });
-    // 照手機上的先後送：照片一張一次，其他一次最多 100 筆
-    let plain = [];
-    const flush = async () => { if (plain.length) { got(await call('locPut', { moves: plain.map(pack) })); plain = []; save(); } };
-    for (const m of Q.filter((x) => !x.up)) {
-      if (m.act !== 'photo') { plain.push(m); if (plain.length >= 100) await flush(); continue; }
+    // 搬動先送（照手機上的先後，一次最多 100 筆），照片再一張一張送：照片傳不上去不能擋住搬動和問結果
+    const tok = LS.get('tok');
+    const texts = async () => {
+      const l = Q.filter((x) => !x.up && x.act !== 'photo');
+      for (let i = 0; i < l.length; i += 100) { got(await call('locPut', { moves: l.slice(i, i + 100).map(pack) })); save(); }
+    };
+    await texts();
+    for (const m of Q.filter((x) => !x.up && x.act === 'photo')) {
       const big = phMem[m.id] || await kget('lph:' + m.id);
       if (!big) { m.up = 1; m.st = BAD; m.err = '手機上的照片不見了，請重拍'; continue; }
-      got(await call('locPut', { moves: [{ ...pack(m), photo: big }] })); save();
+      try { got(await call('locPut', { moves: [{ ...pack(m), photo: big }] })); delete phErr[m.id]; save(); }
+      catch (e) {
+        if (LS.get('tok') !== tok) throw e;                               // 被停用或登出了：後面都不要送
+        phErr[m.id] = e.message;                                          // 留著下次再送
+      }
+      await texts();                                                      // 傳照片時又搬的，先送
     }
-    await flush();
     // 往前多問 2 分鐘，同一批還沒寫完的下次補得到
     const since = Math.max((LS.get('locsince') || 0) - 120e3, (S.snap?.m || 0) - 60e3, 0);
     const r = await call('locGet', { ids: waiting().filter((m) => m.up).map((m) => m.id), since });
@@ -216,8 +225,12 @@ window.LOC_UI = ({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scan
       add(p, 'photo', '', cur(p), { thumb });
       const m = Q[Q.length - 1];
       phMem[m.id] = big; delete phMem[id];
-      await kset('lph:' + m.id, big);
-      say('照片存好了，會自動上傳'); page();
+      const kept = await kset('lph:' + m.id, big).catch(() => null);     // 寫不進去不會丟錯，只回 null
+      if (kept == null && !m.up) {
+        memOnly.add(m.id); sync().catch(() => {});
+        say('手機空間不夠，照片還沒存好，請先不要關掉，等上傳完成');
+      } else say('照片存好了，會自動上傳');
+      if (S.tab === 'loc1' && V?.k === p.k) page();                     // 等照片時人可能已經換頁，不要蓋掉他正在看的
     } catch (e) { say(e.message); }
   }
 
@@ -226,7 +239,7 @@ window.LOC_UI = ({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scan
   function line(m) {
     const what = { move: `${m.from} → ${m.to}`, add: `放到 ${m.to}`, remove: `拿掉 ${m.from}`, clear: '清掉全部庫位', photo: `拍照（${m.to || '沒有庫位'}）` }[m.act];
     const st = m.st === DONE ? ['ok', '完成'] : m.st === BAD ? ['bad', '沒成功'] : ['wait', m.up ? '公司處理中' : '等網路上傳'];
-    return `<div class="log">${m.thumb ? `<img src="${esc(m.thumb)}" alt="">` : ''}<div class="t"><b>${esc(what)}</b><div class="k">${esc(m.name)}</div><div class="k">${time(m.t)}</div>
+    return `<div class="log">${m.thumb ? `<img src="${esc(m.thumb)}" alt="">` : ''}<div class="t"><b>${esc(what)}</b><div class="k">${esc(m.name)}</div><div class="k">${time(m.t)}</div>${!m.up && phErr[m.id] ? `<div class="k">照片還沒傳上去：${esc(phErr[m.id])}（會自動再傳）</div>` : ''}
       ${m.st === BAD ? `<div class="msg bad">${esc(m.err || '')}<button data-ok="${esc(m.id)}">知道了</button></div>` : ''}</div><span class="st ${st[0]}">${st[1]}</span></div>`;
   }
   const logOn = (draw) => $$('[data-ok]').forEach((b) => { b.onclick = () => { Q = Q.filter((m) => m.id !== b.dataset.ok); save(); draw(); }; });
@@ -299,7 +312,22 @@ window.LOC_UI = ({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scan
     if (document.activeElement?.tagName === 'SELECT' || $('#scan')) return;   // 正在選或掃描：不要重畫
     if (S.tab === 'loc1') page(); else if (S.tab === 'loc' && !S.q.trim()) home();
   }
-  const wipe = () => { Q = []; OVR = {}; H = sel = to = V = null; ['locq', 'locovr', 'locsince'].forEach(LS.del); };
-  const busy_ = () => !!(sel?.size || to);                              // 勾到一半：先不要換新版
-  return { on, cur, busy: busy_, open, home, sync, wipe, redraw, badge, unsent: () => (on() ? Q.filter((m) => !m.up).length : 0) };
+  /** 員工編號：通行證的前段（雲端 App.gs 發的格式是「編號.亂數」） */
+  const uid = () => String(LS.get('tok') || '').split('.')[0];
+  /** 清掉之前叫：keep 時把還沒上傳的另外留著，回有沒有留 */
+  function leave(keep) {
+    const moves = keep && on() ? Q.filter((m) => !m.up) : [];
+    if (moves.length) LS.set('locleft', { uid: uid(), moves }); else LS.del('locleft');
+    return moves.length > 0;
+  }
+  /** 重新開通後叫：同一個人就接回來補傳，換人就丟掉；回有沒有接回來 */
+  function resume() {
+    const l = LS.get('locleft'), mine = !!l && l.uid === uid();
+    if (mine) { Q = l.moves; save(); }
+    LS.del('locleft');
+    return mine;
+  }
+  const wipe = () => { busy = null; clearTimeout(soonT); Q = []; OVR = {}; H = sel = to = V = null; ['locq', 'locovr', 'locsince'].forEach(LS.del); };
+  const busy_ = () => !!(sel?.size || to || Q.some((m) => !m.up && memOnly.has(m.id)));   // 勾到一半、照片只在記憶體裡：先不要換新版
+  return { on, cur, busy: busy_, open, home, sync, wipe, leave, resume, redraw, badge, unsent: () => (on() ? Q.filter((m) => !m.up).length : 0) };
 };
