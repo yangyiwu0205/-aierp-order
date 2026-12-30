@@ -770,6 +770,12 @@ function renderPc(msg, cls) {
 // ───────── 啟動:公司電腦直接進打卡;記住的手機直接登入;否則登入畫面 (帶出上次的姓名) ─────────
 function start() {
   if (store('punch.pcmode') === '1') { renderPc(); return; }
+  // LINE 裡面記不住登入 (每次都像新手機,所以一直要重新驗證):直接換到 Safari / Chrome 打開,掃 QR 的地點一起帶過去
+  if (API && (navigator.userAgent || '').indexOf(' Line/') >= 0 && location.search.indexOf('openExternalBrowser=1') < 0) {
+    var q = location.search.match(/[?&]q=([0-9a-zA-Z]{4,20})/);
+    location.replace(location.pathname + '?openExternalBrowser=1' + (q ? '&q=' + q[1] : ''));
+    return;
+  }
   var a = null; try { a = JSON.parse(store('punch.auth') || 'null'); } catch (e) { a = null; }
   try {   // 掃 QR 進來的網址帶 ?q=地點編號;讀完就從網址拿掉,重新整理不會再打一次卡
     var m = location.search.match(/[?&]q=([0-9a-zA-Z]{4,20})/);
@@ -782,7 +788,12 @@ function start() {
     call('login', {}).then(function (j) {
       S.minPin = j.minPin; S.annual = j.annual || null; S.types = j.leaveTypes; S.month = j.today.slice(0, 7); S.tab = 'punch'; S.role = j.role; S.canProxy = !!j.canProxy; bump();
       if (j.mustChange) renderForce(); else enterApp(j.role);
-    }).catch(function (e) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin(e.message); });
+    }).catch(function (e) {
+      if (e.message.indexOf('登入已失效') === 0) { S.name = ''; S.dtoken = ''; store('punch.auth', null); renderLogin(e.message); return; }
+      // 網路不順、系統忙碌:記住的登入留著,再試就好 (以前會刪掉,要重打密碼、重新核准)
+      $('app').innerHTML = '<h1>飲美科妍打卡系統</h1><div class="card"><div style="font-size:20px;font-weight:700">現在連不上</div><p>' + esc(e.message) + '</p><button class="p" id="sre">再試一次</button></div>';
+      $('sre').onclick = start;
+    });
     return;
   }
   renderLogin('');
