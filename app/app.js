@@ -21,7 +21,7 @@
   const IOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   const ANDROID = /Android/.test(ua);
   const INSTALLED = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  const S = { tab: 'find', q: '', snap: null, news: null, show: 30, at: 0, moved: false, seen: 0 };
+  const S = { tab: 'home', q: '', snap: null, news: null, show: 30, at: 0, moved: false, seen: 0 };
 
   let toastT;
   const say = (t) => {
@@ -54,8 +54,9 @@
   // 登出或被停用：手機裡存的庫存、新品也清掉。keep＝被停用：還沒上傳的庫位先留著，同一個人重新開通再補傳
   async function wipe(keep) {
     const left = L.leave(keep);                                          // 要在刪掉 tok、me 之前
+    Q.clear();
     ['tok', 'me', 'seen', 'asked'].forEach(LS.del);
-    S.snap = null; S.news = null; running = null; L.wipe();          // running：讓下一個登入的人馬上重新抓
+    S.snap = null; S.snapError = ''; S.news = null; running = null; L.wipe();          // running：讓下一個登入的人馬上重新抓
     await (left ? kclearKeep() : kclear());
     native?.clear?.();
   }
@@ -118,7 +119,7 @@
 
   // --- 畫面 ---
   const go = (h) => { location.hash = h; };
-  const back = () => { if (S.moved) history.back(); else go('find'); };
+  const back = () => { if (S.moved) history.back(); else go('home'); };
   const when = (s) => String(s || '').replace(/^\d{4}-0?(\d+)-0?(\d+)[ T](\d+:\d+).*$/, '$1/$2 $3');
   const asof = () => `<div class="k mid asof">庫存是 ${esc(when(S.snap.at))} 的</div>`;
   const row = (l, v) => (v ? `<div class="row"><span>${l}</span><b>${esc(v)}</b></div>` : '');
@@ -140,17 +141,45 @@
   const unseen = () => (S.news?.list ?? []).filter((x) => x.t > (LS.get('seen') || 0)).length;
 
   let findT;                                       // 打字後延遲搜尋；換頁要取消（route）
+
+  const canQuote = () => !!LS.get('me')?.cost;
+  const greeting = () => {
+    const hour = new Date().getHours();
+    return hour < 12 ? '早安' : hour < 18 ? '午安' : '晚安';
+  };
+  const icons = {
+    find: 'M16 16l6 6 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+    quote: 'M4 2h11l5 5v15H4z M14 2v6h6 M8 12h8 M8 16h8',
+    news: 'M2 7l10-5 10 5v11l-10 5-10-5z M2 7l10 5 10-5 M12 12v11',
+    quotes: 'M3 6h13v16H3z M8 6V2h13v15h-5 M7 11h5 M7 15h4',
+    loc: 'M12 22S4 14 4 9a8 8 0 0 1 16 0q0 5-8 13 M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    scan: 'M2 5v14 M6 5v14 M9 5v14 M14 5v14 M16 5v14 M21 5v14',
+    shop: 'M3 10v12h18V10 M1 9l3-7h16l3 7q-4 4-7 0-4 4-8 0-3 4-7 0 M9 22v-7h6v7'
+  };
+  const icon = (key) => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[key]}"/></svg>`;
+  function home(n) {
+    const tile = (key, label, cls = '') => `<button class="${cls}" data-page="${key}">${icon(key)}${label}</button>`;
+    $('#m').innerHTML = `<div class="tiles">${tile('find','查庫存','hero pri')}
+      ${canQuote() ? tile('quote','做報價','hero orange') : ''}
+      ${tile('news','新品' + (n ? '<span class="dot">' + n + '</span>' : ''))}
+      ${canQuote() ? tile('quotes','我的報價單') : ''}${L.on() ? tile('loc','庫位') : ''}</div>`;
+    $$('[data-page]').forEach(b => { b.onclick = () => { if (b.dataset.page === 'loc') S.q = ''; go(b.dataset.page); }; });
+  }
   function frame() {
     const n = unseen(), loc = S.tab === 'loc', find = S.tab === 'find' || loc;
-    $('#app').innerHTML = `<header><div class="bar"><b>景麒查貨</b><button id="set">設定</button></div>
-      ${find ? `<form class="find" id="ff"><input id="q" type="search" enterkeyhint="search" placeholder="貨號、品名、條碼" value="${esc(S.q)}" autocomplete="off" aria-label="貨號、品名、條碼"><button type="button" id="cam">掃條碼</button></form>` : ''}</header>
+    const title = { home: greeting(), find: '查庫存', loc: '庫位', loc1: '庫位', news: '新品', set: '設定', quote: '報價單', quotes: '我的報價單', customer: '選客戶', pick: '加商品' };
+    $('#app').innerHTML = `<header><div class="bar"><b>${title[S.tab]}</b><button id="set">設定</button></div>
+      ${find ? `<form class="find" id="ff"><input id="q" type="search" enterkeyhint="search" placeholder="貨號、品名、條碼" value="${esc(S.q)}" autocomplete="off" aria-label="貨號、品名、條碼"><button type="button" id="cam">${icon("scan")}掃條碼</button></form>` : ''}</header>
       <main id="m"></main>
-      <nav><button data-t="find" class="${S.tab === 'find' ? 'on' : ''}">查庫存</button>
+      <nav><button data-t="home" class="${S.tab === 'home' ? 'on' : ''}">首頁</button><button data-t="find" class="${S.tab === 'find' ? 'on' : ''}">查庫存</button>
         ${L.on() ? `<button data-t="loc" class="${loc || S.tab === 'loc1' ? 'on' : ''}">庫位<span class="dot wait" id="lb" hidden></span></button>` : ''}
+        ${canQuote() ? `<button data-t="quote" class="${Q.page(S.tab) ? 'on' : ''}">報價</button>` : ''}
         <button data-t="news" class="${S.tab === 'news' ? 'on' : ''}">新品${n ? `<span class="dot">${n}</span>` : ''}</button></nav>`;
     $$('nav [data-t]').forEach((b) => { b.onclick = () => { if (b.dataset.t === 'loc') S.q = ''; if (location.hash === '#' + b.dataset.t) route(); else go(b.dataset.t); }; });
     L.badge();
     $('#set').onclick = () => go('set');
+    if (S.tab === 'home') return home(n);
+    if (Q.page(S.tab)) return Q.render();
     if (S.tab === 'news') return news();
     if (S.tab === 'set') return settings();
     if (S.tab === 'loc1') return;                 // 內容由 loc.js 畫
@@ -164,8 +193,8 @@
 
   const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
   const index = new WeakMap();              // 搜尋用的小寫文字，不存進手機
-  function match() {
-    const q = norm(S.q).trim();
+  function match(query = S.q) {
+    const q = norm(query).trim();
     if (!q || !S.snap) return [];
     const words = q.split(/\s+/), hit = [];
     for (const p of S.snap.items) {
@@ -182,13 +211,13 @@
   function list() {
     const m = $('#m');
     if (!m) return;
-    if (!S.snap) { m.innerHTML = '<div class="empty">正在下載庫存…</div>'; return; }
+    if (!S.snap) { m.innerHTML = '<div class="empty">' + esc(S.snapError || '正在下載庫存…') + '</div>'; return; }
     if (!S.q.trim() && S.tab === 'loc') return L.home();
     if (!S.q.trim()) { m.innerHTML = `<div class="empty">打貨號或品名，<br>或按「掃條碼」</div>${asof()}`; return; }
     const r = match();
     if (!r.length) { m.innerHTML = `<div class="empty">找不到「${esc(S.q)}」<br>請少打幾個字再試</div>${asof()}`; return; }
     m.innerHTML = r.slice(0, S.show).map((p) => `<button class="it" data-k="${esc(p.k)}">${pic(p.k, p.p)}
-        <div class="t"><div class="n">${esc(p.n)}</div><div class="k">${esc(p.k)}${p.x ? '・停售' : ''}</div>${p.b ? `<div class="k">${esc(p.b)}</div>` : ''}${L.on() ? where(p) : ''}</div>
+        <div class="t"><div class="n">${esc(p.n)}</div><div class="k">${esc(p.k)}${p.x ? '・停售' : ''}</div>${p.b ? `<div class="k">${esc(p.b)}</div>` : ''}${L.on() ? where(p) : ''}${p.r != null ? `<div class="pr">$${num(p.r)}</div>` : ''}</div>
         <div class="q ${p.q > 0 ? '' : 'no'}"><b>${num(p.q)}</b>${esc(p.u || '')}</div></button>`).join('')
       + (r.length > S.show ? `<button class="w" id="more">再看更多（共 ${r.length} 個）</button>` : '') + asof();
     $$('.it', m).forEach((b) => { b.onclick = () => go((S.tab === 'loc' ? 'l=' : 'p=') + encodeURIComponent(b.dataset.k)); });
@@ -199,25 +228,30 @@
   function detail(k) {
     const p = S.snap?.items.find((x) => x.k === k);
     S.tab = 'find'; frame(); $('.find').hidden = true;
-    $('#m').innerHTML = `<button class="bk">← 回上一頁</button>${p ? `<div class="card">${pic(p.k, p.p, 'big')}<h2>${esc(p.n)}</h2>
-      <div class="row"><span>庫存</span><b class="stock ${p.q > 0 ? '' : 'no'}">${num(p.q)} ${esc(p.u || '')}</b></div>
-      ${L.on() ? `<div class="row"><span>庫位</span>${where(p)}</div><button class="w" id="lc">調庫位</button>` : ''}
-      ${money('售價', p.r)}
-      ${row('貨號', p.k)}${row('條碼', p.b)}${row('規格', p.s)}${p.x ? row('狀態', '停售') : ''}
-      ${LS.get('me')?.cost ? '<button class="w" id="sc" data-hide>看成本</button><div id="cs"></div><button class="w" id="sp">查賣價</button><div id="pp"></div>' : ''}</div>${asof()}` : '<div class="empty">找不到這個商品</div>'}`;
+    // 使用者 2027-01-02：主要看 照片、庫存、庫位、價格、歷史價格 → 放最上面、字最大，其他資料放後面
+    const cost = LS.get('me')?.cost, lo = L.on(), fact = (l, v, c = '') => `<div class="fact ${c}"><span>${l}</span>${v}</div>`;
+    $('#m').innerHTML = `<button class="bk">← 回上一頁</button>${p ? `<div class="card item">${pic(p.k, p.p, 'big')}<h2>${esc(p.n)}</h2>
+      <div class="facts">${fact('庫存', `<b class="stock ${p.q > 0 ? '' : 'no'}">${num(p.q)} ${esc(p.u || '')}</b>`, lo ? '' : 'wide')}
+        ${lo ? fact('庫位', where(p)) : ''}
+        ${cost ? fact('售價', p.r == null ? '<b class="nil">沒有標價</b>' : `<b>$${num(p.r)}</b>`) + '<button class="fact" id="sp"><span>歷史價格</span><b>點我看</b></button>' : ''}</div>
+      ${cost ? '<div id="pp"></div><button class="pri w" id="addQuote">加入報價單</button>' : ''}
+      ${lo ? '<button class="w" id="lc">調庫位</button>' : ''}
+      ${cost ? '<button class="w" id="sc" data-hide>看成本</button><div id="cs"></div>' : ''}
+      <div class="more">${row('貨號', p.k)}${row('條碼', p.b)}${row('規格', p.s)}${p.x ? row('狀態', '停售') : ''}</div></div>${asof()}` : '<div class="empty">找不到這個商品</div>'}`;
     $('.bk').onclick = back;
     if ($('#lc')) $('#lc').onclick = () => go('l=' + encodeURIComponent(p.k));
+    if (p && canQuote()) $('#addQuote').onclick = () => Q.addProduct(p);
     if ($('#sc')) reveal($('#sc'), money('成本', p.c) + money('上次成交價', p.l) || '<div class="k mid">這個商品沒有成本資料</div>', $('#cs'), '蓋起來');
     if ($('#sp')) $('#sp').onclick = () => prices(p);
     scrollTo(0, 0); pics();
   }
 
-  // 查賣價：先問要查哪個客戶，不會一打開就把別的客戶的價錢亮出來
+  // 歷史價格：先問要查哪個客戶，不會一打開就把別的客戶的價錢亮出來
   function prices(p) {
     const box = $('#pp');
     if (box.innerHTML) { box.innerHTML = ''; return; }
     box.innerHTML = `<form class="cf"><input id="cq" type="search" enterkeyhint="search" placeholder="客戶名稱" autocomplete="off" aria-label="客戶名稱"><button class="pri">查</button></form>
-      <button class="w" id="rc">看近期賣給誰</button><div id="pr"></div>`;
+      <button class="w" id="rc">看最近賣過的價格</button><div id="pr"></div>`;
     let n = 0;
     const ask = async (q) => {
       const me = ++n, out = $('#pr');
@@ -432,15 +466,21 @@
     const job = (async () => {
       try {
         const [me, sn, nw] = await Promise.all([call('me'), call('snap', { ver: S.snap?.ver || '' }), call('news')]);
-        const had = L.on(), newer = JSON.stringify(nw) !== JSON.stringify(S.news), fresh = !sn.same || newer;
+        const access = canQuote() !== !!me.cost, had = L.on(), newer = JSON.stringify(nw) !== JSON.stringify(S.news), fresh = !sn.same || newer;
         LS.set('me', me);
         if (!sn.same) { S.snap = sn; kset('snap', sn); }
         S.news = nw; kset('news', nw); S.at = Date.now();
         L.sync().catch(() => {});                                       // 好了會自己重畫
-        if (!fresh && had === L.on()) return;
+        if (access && !canQuote()) Q.clear();
+        if (access || had !== L.on()) return S.tab === 'news' ? frame() : route();
+        if (!fresh) return;
+        if (Q.page(S.tab)) {
+          const n = unseen();
+          $('nav [data-t="news"]').innerHTML = '新品' + (n ? '<span class="dot">' + n + '</span>' : '');
+          return Q.refresh();
+        }
         if (!L.on() && /^loc/.test(S.tab)) return go('find');            // 公司把「可以調庫位」拿掉了
         if (/^loc/.test(S.tab)) return S.tab === 'loc' && S.q.trim() ? list() : L.redraw();
-        if (had !== L.on()) return location.hash.startsWith('#p=') ? route() : frame();   // 剛勾或拿掉「可以調庫位」：下面的按鈕要跟著變
         if (location.hash.startsWith('#p=')) return patch(decodeURIComponent(location.hash.slice(3)));
         if (S.tab === 'set' || (S.tab === 'news' && !newer)) return;   // 新品沒變：不重畫，點開的成本才不會被蓋回去
         const y = scrollY;
@@ -464,18 +504,23 @@
     const h = location.hash.slice(1);
     if (h.startsWith('p=')) return detail(decodeURIComponent(h.slice(2)));
     if (h.startsWith('l=') && L.on()) { S.tab = 'loc1'; frame(); return L.open(decodeURIComponent(h.slice(2))); }
-    S.tab = h === 'news' || h === 'set' || h === 'loc' && L.on() ? h : 'find';
+    S.tab = ['news', 'set', 'find'].includes(h) || h === 'loc' && L.on() ? h : 'home';
+    if (canQuote() && Q.page(h)) S.tab = Q.resolve(h);
     if (S.tab === 'news') S.seen = LS.get('seen') || 0;
     frame(); scrollTo(0, 0);
   }
   const fromNotice = () => native?.launch?.().then((r) => { if (r.news) go('news'); }).catch(() => {});
   const L = window.LOC_UI({ S, LS, $, $$, esc, num, say, call, kget, kset, go, back, scanCam, find: exact, pic, pics });
+  const Q = window.QUOTE_UI({ S, LS, $, esc, num, say, call, go, route, scanCam, exact, match, pic, pics, icon, canQuote });
   async function start() {
     const tok = LS.get('tok');
     S.snap = await kget('snap'); S.news = await kget('news');
     route();
     refresh(true).catch((e) => {
       if (LS.get('tok') !== tok) return;
+      if (!S.snap) S.snapError = e.message;
+      if (S.tab === 'pick') Q.refresh();
+      if (Q.page(S.tab) || S.tab === 'home') return say(e.message);
       if (S.snap) return say(e.message.replace(/，請稍後再試$/, '') + '，先顯示上次的庫存');
       $('#m').innerHTML = `<div class="msg bad">${esc(e.message)}</div><button class="w" id="again">再試一次</button>`;
       $('#again').onclick = () => location.reload();
